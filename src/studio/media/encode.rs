@@ -316,26 +316,20 @@ impl Plan {
                         "yuv420p",
                     ]);
                     if audio {
+                        // Pad a short input before retiming. On FFmpeg 8.0.1
+                        // the reverse order stalled the joined clip fixture.
+                        // Output -t bounds both streams.
                         let filter = if sound {
+                            let input_duration = seconds * rate;
                             format!(
-                                "asetpts=PTS-STARTPTS,atempo={rate},apad=whole_dur={seconds:.6}"
+                                "asetpts=PTS-STARTPTS,apad=whole_dur={input_duration:.6},atempo={rate}"
                             )
                         } else {
                             "asetpts=PTS-STARTPTS".to_owned()
                         };
                         cmd.args(["-map", if sound { "0:a:0" } else { "1:a:0" }, "-af"])
                             .arg(filter)
-                            .args([
-                                "-c:a",
-                                "aac",
-                                "-ac",
-                                "2",
-                                "-ar",
-                                "48000",
-                                "-b:a",
-                                "160k",
-                                "-shortest",
-                            ]);
+                            .args(["-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "160k"]);
                     } else {
                         cmd.arg("-an");
                     }
