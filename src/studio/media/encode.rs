@@ -296,7 +296,9 @@ impl Plan {
                             .arg(format!("anullsrc=r=48000:cl=stereo:d={seconds:.6}"));
                     }
                     let fps = if join { ",fps=30" } else { "" };
-                    let chain = format!("setpts=(PTS-STARTPTS)/{rate},{scale}{fps}");
+                    let chain = format!(
+                        "setpts=(PTS-STARTPTS)/{rate},{scale}{fps},trim=duration={seconds:.6}"
+                    );
                     cmd.args([
                         "-map",
                         "0:v:0",
@@ -316,31 +318,27 @@ impl Plan {
                         "yuv420p",
                     ]);
                     if audio {
-                        // Pad a short input before retiming. On FFmpeg 8.0.1
-                        // the reverse order stalled the joined clip fixture.
-                        // Output -t bounds both streams.
-                        let filter = if sound {
-                            let input_duration = seconds * rate;
-                            format!(
-                                "asetpts=PTS-STARTPTS,apad=whole_dur={input_duration:.6},atempo={rate}"
-                            )
+                        // Bound the audio in its own graph. Avoid using a muxer
+                        // cutoff to signal the end of a retimed filter chain.
+                        if sound {
+                            let tempo = if rate == 1.0 {
+                                String::new()
+                            } else {
+                                format!("atempo={rate},")
+                            };
+                            cmd.arg("-filter_complex")
+                                .arg(format!(
+                                    "[0:a:0]asetpts=PTS-STARTPTS,{tempo}apad=whole_dur={seconds:.6},atrim=duration={seconds:.6}[track]"
+                                ))
+                                .args(["-map", "[track]"]);
                         } else {
-                            "asetpts=PTS-STARTPTS".to_owned()
-                        };
-                        cmd.args(["-map", if sound { "0:a:0" } else { "1:a:0" }, "-af"])
-                            .arg(filter)
-                            .args(["-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "160k"]);
+                            cmd.args(["-map", "1:a:0"]);
+                        }
+                        cmd.args(["-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "160k"]);
                     } else {
                         cmd.arg("-an");
                     }
-                    run(
-                        cmd.arg("-t").arg(format!("{seconds:.6}")).args([
-                            "-movflags",
-                            "+faststart",
-                            target,
-                        ]),
-                        cancel,
-                    )
+                    run(cmd.args(["-movflags", "+faststart", target]), cancel)
                 };
                 encode(
                     &mut cmd,
