@@ -188,6 +188,22 @@ pub fn run(cmd: &mut Command, cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("Export cancelled.".into());
     }
+    #[cfg(all(test, not(windows)))]
+    {
+        // Tiny synthetic clips should finish quickly even on a single-core VM.
+        let output = cmd.get_args().last().unwrap_or_default().to_owned();
+        eprintln!("Encoding test fixture {output:?}");
+        let started = Instant::now();
+        Process::spawn(cmd)?
+            .wait(cancel, Some(Duration::from_secs(45)))
+            .map_err(|e| {
+                format!(
+                    "{output:?} after {:.2}s: {e}",
+                    started.elapsed().as_secs_f32()
+                )
+            })
+    }
+    #[cfg(not(all(test, not(windows))))]
     Process::spawn(cmd)?.wait(cancel, None)
 }
 

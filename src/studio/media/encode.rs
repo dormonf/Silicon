@@ -290,7 +290,10 @@ impl Plan {
                               target: &str|
                  -> Result<(), String> {
                     if audio && !sound {
-                        cmd.args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]);
+                        // Limit generated silence at the source, including when
+                        // the companion video segment has no audio stream.
+                        cmd.args(["-f", "lavfi", "-i"])
+                            .arg(format!("anullsrc=r=48000:cl=stereo:d={seconds:.6}"));
                     }
                     let fps = if join { ",fps=30" } else { "" };
                     let chain = format!("setpts=(PTS-STARTPTS)/{rate},{scale}{fps}");
@@ -313,8 +316,15 @@ impl Plan {
                         "yuv420p",
                     ]);
                     if audio {
+                        let filter = if sound {
+                            format!(
+                                "asetpts=PTS-STARTPTS,atempo={rate},apad=whole_dur={seconds:.6}"
+                            )
+                        } else {
+                            "asetpts=PTS-STARTPTS".to_owned()
+                        };
                         cmd.args(["-map", if sound { "0:a:0" } else { "1:a:0" }, "-af"])
-                            .arg(format!("asetpts=PTS-STARTPTS,atempo={rate},apad"))
+                            .arg(filter)
                             .args([
                                 "-c:a",
                                 "aac",

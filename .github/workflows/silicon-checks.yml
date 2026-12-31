@@ -26,11 +26,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Cache Rust dependencies
-        uses: actions/cache@v4
+      - name: Restore Rust dependencies
+        id: rust-cache
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
@@ -43,19 +44,34 @@ jobs:
             sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
           fi
           ffprobe -version
-      - name: Exercise generated images, browser geometry, documents and media
-        run: cargo test --locked -- --test-threads=1 --nocapture
+      - name: Compile portable tests
+        run: cargo test --locked --no-run
+      - name: Cache compiled dependencies for future checks
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: Exercise selection, image output and scrolling
+        timeout-minutes: 3
+        run: cargo test --locked --bin Silicon -- --test-threads=1 --nocapture
+      - name: Exercise Studio, document and media exports
+        timeout-minutes: 3
+        run: cargo test --locked --bin SiliconStudio -- --test-threads=1 --nocapture
   windows:
     if: inputs.platform != 'linux'
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Restore Rust dependencies
         id: rust-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
@@ -64,10 +80,18 @@ jobs:
           key: silicon-windows-${{ runner.arch }}-${{ hashFiles('Cargo.lock','Cargo.toml') }}
       - name: Compile both Windows test binaries
         id: compile
-        run: cargo test --locked --no-run
+        run: |
+          cargo test --locked --no-run
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Rust's test harness returns success even when a filter matches nothing.
+          $cases = cargo test --locked --bin Silicon -- --ignored --list
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($case in @('capture::hosted_controls::native_panes_and_scroll_indicators', 'capture::hosted::real_app_snapping')) {
+            if ($cases -notcontains ("${case}: test")) { throw "Missing hosted case $case" }
+          }
       - name: Cache compiled dependencies for future checks
         if: ${{ !cancelled() && steps.rust-cache.outcome == 'success' && steps.rust-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry

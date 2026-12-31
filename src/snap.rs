@@ -131,6 +131,12 @@ pub(crate) fn native_kind(class: &str, scroll: bool) -> Kind {
 // bar wider than a system scrollbar stays outside the screenshot.
 fn with_scrollbars(mut r: Rect, client: Rect, scrollbar: i32) -> Rect {
     let gutter = scrollbar.max(0);
+    // Equal insets on both sides and the bottom are a frame around
+    // the rendered page. Its scrollbar is already inside the document.
+    let inset = r.x - client.x;
+    if inset > 0 && inset == end_x(client) - end_x(r) && inset == end_y(client) - end_y(r) {
+        return r;
+    }
     if r.x - client.x <= gutter {
         r.w += r.x - client.x;
         r.x = client.x;
@@ -438,6 +444,29 @@ mod tests {
             dpi: 144,
             scrollbar: 26,
             divider: None,
+        }
+    }
+    #[test]
+    fn distinguish_a_page_frame_from_a_scrollbar_on_either_side() {
+        let mut c = browser();
+        c.window = r(19, 12, 746, 473);
+        c.client = r(20, 12, 744, 472);
+        c.point = (392, 248);
+        c.scrollbar = 17;
+        c.dpi = 96;
+        let inset = r(24, 92, 736, 388);
+        for role in [Kind::Renderer, Kind::Document] {
+            assert_eq!(
+                choices(&c, &[region(role, inset)])[0],
+                region(Kind::Page, inset)
+            );
+            for x in [20, 35] {
+                let content = r(x, 92, 729, 392);
+                assert_eq!(
+                    choices(&c, &[region(role, content)])[0],
+                    region(Kind::Page, r(20, 92, 744, 392))
+                );
+            }
         }
     }
     #[test]

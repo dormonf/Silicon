@@ -50,7 +50,7 @@ fn synthetic_media_pipeline() -> Result<(), String> {
                 "-f",
                 "lavfi",
                 "-i",
-                "anullsrc=r=48000:cl=stereo",
+                "anullsrc=r=48000:cl=stereo:d=2",
                 "-c:v",
                 "libx264",
                 "-threads",

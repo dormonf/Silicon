@@ -112,14 +112,15 @@ fn check(
     let (area, kind) = hover.select(targets, frozen, view, false, false);
     let gutter = unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, view.dpi as u32) }.max(2);
     let matches_content = |r: Rect| {
-        // The colored page ends before browser gutters. As in the picker,
-        // allow a system scrollbar on the sides and bottom, never the top.
-        let tolerance = if browser { gutter as u32 + 3 } else { 3 };
+        // This left-to-right page scrolls vertically only. Its paint ends
+        // before the right scrollbar. No other edge should include a frame.
+        let right_tolerance = if browser { gutter as u32 + 1 } else { 2 };
         r.contains(point)
-            && r.x.abs_diff(expected.x) <= tolerance
-            && r.y.abs_diff(expected.y) <= 3
-            && r.right().abs_diff(expected.right()) <= tolerance
-            && r.bottom().abs_diff(expected.bottom()) <= tolerance
+            && r.x.abs_diff(expected.x) <= 2
+            && r.y.abs_diff(expected.y) <= 2
+            && r.right() >= expected.right() - 2
+            && r.right().abs_diff(expected.right()) <= right_tolerance
+            && r.bottom().abs_diff(expected.bottom()) <= 2
     };
     let hits = hover.uia_hits();
     let uia = hits.iter().find(|hit| {
@@ -134,6 +135,12 @@ fn check(
         return Err(format!(
             "no matching UIA content role, probe returned {hits:?}"
         ));
+    }
+    if browser && !matches_content(first.0) {
+        return Err("initial browser preview includes a frame or misses page content".into());
+    }
+    if !hover.scroll_target(area) {
+        return Err("long document did not expose a scroll target".into());
     }
     // Classic Notepad may have a single Edit covering its entire client.
     let role_ok = if browser {
@@ -335,6 +342,6 @@ fn real_app_snapping() {
             }
         }
     }
-    assert!(passed > 0, "no real apps verified: {failures:?}");
+    assert!(passed >= 2, "need at least two live apps: {failures:?}");
     assert!(failures.is_empty(), "failed real apps: {failures:?}");
 }
