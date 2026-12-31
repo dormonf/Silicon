@@ -14,6 +14,12 @@ mod accessibility;
 mod draw;
 #[path = "capture/gdi.rs"]
 mod gdi;
+#[cfg(test)]
+#[path = "capture/hosted.rs"]
+mod hosted;
+#[cfg(test)]
+#[path = "capture/hosted_controls.rs"]
+mod hosted_controls;
 #[path = "capture/overlay.rs"]
 mod overlay;
 #[path = "capture/regions.rs"]

@@ -278,6 +278,10 @@ pub(super) struct Hover {
 }
 
 impl Hover {
+    #[cfg(test)]
+    pub(super) fn uia_hits(&self) -> &[Region] {
+        self.focus.as_ref().map_or(&[], |f| f.accessible.as_slice())
+    }
     pub fn poll(&mut self, v: View) -> bool {
         self.focus
             .as_mut()

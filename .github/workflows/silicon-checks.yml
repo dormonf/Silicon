@@ -1,27 +1,91 @@
-name: Silicon Rust checks
+name: Silicon snapping checks
 on:
   workflow_dispatch:
+    inputs:
+      desktop:
+        description: Exercise Windows controls, Chrome, Edge and Notepad on a hosted desktop
+        type: boolean
+        default: true
+      platform:
+        description: Systems to test
+        type: choice
+        options: [all, windows, linux]
+        default: all
 permissions:
   contents: read
+concurrency:
+  group: silicon-checks-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
 jobs:
   portable:
+    if: inputs.platform != 'windows'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Cache Rust dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: silicon-linux-${{ runner.arch }}-${{ hashFiles('Cargo.lock','Cargo.toml') }}
       - name: Install media utilities
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffprobe -version
       - name: Exercise generated images, browser geometry, documents and media
-        run: cargo test --locked --release -- --test-threads=1 --nocapture
+        run: cargo test --locked -- --test-threads=1 --nocapture
   windows:
+    if: inputs.platform != 'linux'
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Compile both native Windows binaries and run synthetic checks
-        shell: pwsh
-        run: ./Build.ps1 -Online -Test
+      - name: Restore Rust dependencies
+        id: rust-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: silicon-windows-${{ runner.arch }}-${{ hashFiles('Cargo.lock','Cargo.toml') }}
+      - name: Compile both Windows test binaries
+        id: compile
+        run: cargo test --locked --no-run
+      - name: Cache compiled dependencies for future checks
+        if: ${{ !cancelled() && steps.rust-cache.outcome == 'success' && steps.rust-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: Native Windows component snapping
+        if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' }}
+        timeout-minutes: 4
+        env:
+          SILICON_HOSTED_UI: '1'
+        run: cargo test --locked --bin Silicon capture::hosted_controls:: -- --ignored --test-threads=1 --nocapture
+      - name: Live application snapping
+        if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' }}
+        timeout-minutes: 6
+        env:
+          SILICON_HOSTED_UI: '1'
+        run: cargo test --locked --bin Silicon capture::hosted:: -- --ignored --test-threads=1 --nocapture
+      - name: Windows regression checks
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: cargo test --locked -- --test-threads=1 --nocapture
