@@ -79,13 +79,15 @@ jobs:
         timeout-minutes: 4
         env:
           SILICON_HOSTED_UI: '1'
-        run: cargo test --locked --bin Silicon capture::hosted_controls:: -- --ignored --test-threads=1 --nocapture
+        run: |
+          cargo test --locked --bin Silicon capture::hosted_controls:: -- --ignored --test-threads=1 --nocapture
       - name: Live application snapping
         if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' }}
         timeout-minutes: 6
         env:
           SILICON_HOSTED_UI: '1'
-        run: cargo test --locked --bin Silicon capture::hosted:: -- --ignored --test-threads=1 --nocapture
+        run: |
+          cargo test --locked --bin Silicon capture::hosted:: -- --ignored --test-threads=1 --nocapture
       - name: Windows regression checks
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: cargo test --locked -- --test-threads=1 --nocapture
