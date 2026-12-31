@@ -1,0 +1,10 @@
+build/
+bin/
+.firecrawl/
+*.user
+*.tmp
+*.log
+.vs/
+target/
+/dist/
+*.pdb

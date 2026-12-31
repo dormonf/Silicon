@@ -1,0 +1,26 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+#![cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
+mod capture;
+#[cfg(not(windows))]
+mod capture {
+    pub use crate::scroll::{Frame, Rect};
+}
+#[cfg(windows)]
+mod clipboard;
+#[cfg(windows)]
+mod host;
+mod output;
+#[cfg(test)]
+mod prefs;
+mod profile;
+mod scroll;
+mod snap;
+#[cfg(windows)]
+fn main() {
+    host::main()
+}
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("Silicon runs on Windows. Use cargo test for the cross-platform image checks.");
+}

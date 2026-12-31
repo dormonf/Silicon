@@ -1,0 +1,74 @@
+# Silicon for Windows
+
+Silicon is a local screenshot and recording utility. Both the tray app and the on-demand Studio application are written in Rust. The interface uses white, charcoal and orange. Windows supplies accessibility, OCR, speech and sharing services. Recording and conversion use the external FFmpeg tools.
+
+## Select regions across applications
+
+Press **F24** and move over the area you want. The outline previews exactly what a click will capture. Hold the pointer briefly to let the app report nested regions. The lens shows the type of target and how many choices are available.
+
+| Pointer location | Expected selection |
+| --- | --- |
+| Window title bar | The entire window |
+| Top edge of a display | That display |
+| File manager | Navigation tree, file list, preview pane or toolbar |
+| Code editor or chat client | Editor, conversation, file tree, terminal or docked pane |
+| Document, image or spreadsheet | Document area, media, grid, toolbar or other visible section |
+| Browser content | The visible webpage, including its own navigation and scrollbar, with browser tabs and the address bar outside the selection |
+| Custom-drawn interface | A pane bounded by strong horizontal or vertical dividers, when present |
+
+- **Click** to capture the highlighted rectangle. **Drag** to draw a custom rectangle.
+- **Tab** cycles through available regions. **Shift+Tab** cycles backward. Small icons, individual controls and rows may be available this way. A deliberate pointer movement resumes automatic selection.
+- When Windows reports a vertically scrollable area, an **orange down arrow** can appear on the selection. Click the arrow to start a scrolling capture. A click elsewhere on the outline captures only the visible area. The arrow is absent when selecting a recording, OCR area or manual stitching region.
+- Hold **Shift** to target the window or **Ctrl** to target the display. The top edge also selects the display.
+- Use the mouse wheel to zoom the lens. Arrows move the pointer one physical pixel. Shift with arrows moves ten. **M** toggles the pointer, **H** toggles hints and **Esc** cancels. In color mode, **H** changes HEX or RGB.
+
+Silicon combines native Windows child rectangles, UI Automation roles, scrollability and measured edges in the frozen image. It checks the owning application's executable name on browser-like windows so that desktop apps using Chromium can retain their pane behavior. It does not request page text, field contents or URLs. No browser extension is required. Some apps provide little structure. Ambiguous layouts can fall back to the window. Inspect the outline or drag manually in those cases.
+
+The hover and click behavior follows Screenpresso's [all-in-one capture instructions](https://www.screenpresso.com/docs/ScreenpressoHelp.pdf#page=15) and its [description of title-bar selection](https://www.screenpresso.com/releases/screenpresso-2-1-10/). Silicon uses its own hit testing and ranking. The references describe the interaction without publishing the underlying algorithm.
+
+## Shortcuts in the reviewed profile
+
+| Shortcut | Action |
+| --- | --- |
+| F24 | Region, webpage or window |
+| Shift + Print Screen | Previous capture rectangle |
+| Win + Ctrl + Print Screen | Workspace |
+| Win + Shift + Print Screen | Manual vertical stitching |
+| Ctrl + Shift + Print Screen | Choose a recording area |
+| Ctrl + Print Screen | Record the previous area, or select one on first use |
+| F24 during recording | Stop and save |
+
+Open Silicon from Start or left-click its tray icon. Right-click the icon for commands. Closing the workspace exits that window and leaves the tray running. **Quit Silicon** releases shortcuts. Settings supports 19 action bindings. Click to record a shortcut or enter a combination. Backspace clears a binding. Conflicts with Windows or other apps appear in the workspace.
+
+## Profile and storage
+
+An upgrade reuses `%LOCALAPPDATA%\Silicon\Settings.xml`. Existing captures stay in Pictures\Screenpresso. The reviewed profile saves timestamped PNGs and copies to the clipboard, with no sound, editor popup or mouse pointer. The workspace opens at 670 × 480 where the saved position is visible. The default export location is Downloads. No capture is shared automatically. The app can also import supported preferences from the previous profile on first use. Account credentials and vendor licenses are outside the import.
+
+A new capture receives a unique name. The last selection and video region are separate. Editable projects retain the original image and layers privately under `%LOCALAPPDATA%\Silicon\Edits`. Older Silicon projects can be read when their saved image matches. Recycling the image may leave the project and its original pixels in this folder. Keep it private.
+
+## Workspace and editing
+
+- Double-click to open an image or video. Search by name with **Ctrl+F**. Use Ctrl or Shift to select several captures. The library shows 120 items per page. Sort by date, name or size. **F** toggles a favorite. **F5** refreshes.
+- Use **Ctrl+C** for a picture, **Ctrl+Shift+C** for files, **Ctrl+V** to paste and **Ctrl+O** to import. Drag files in or out. Use the Library menu to change folders. Removing a library entry leaves its files intact.
+- **Space** pins an image above other windows. Drag to move, use the wheel to resize, or right-click to close. **F2** renames a file. Delete asks before moving files to the Windows Recycle Bin.
+- Use **V** to select annotations. Draw lines, arrows, shapes, callouts, text, freehand strokes, steps, highlights, focus areas, magnifiers and watermarks. Use **Ctrl+Z** and **Ctrl+Y** to undo and redo, **Ctrl+S** to save, and **Ctrl+Enter** to save, copy and close. Frame controls add padding, a background, corners, border or shadow.
+- Use solid **Redact** for confidential details. Windows OCR can suggest private text regions. Review the entire image before sharing. OCR can miss sensitive text. Share only flattened copies. The Share command opens the Windows chooser.
+- Use the **•••** menu for OCR, QR and barcode recognition, file actions, printing and guide creation. Arrange selected images, enter captions and export HTML, Word, PDF or animated GIF. GIF frames contain the images alone. PDF uses a built-in Latin font with limited caption length and replaces unsupported characters. Use HTML or DOCX for long or multilingual text.
+
+## Scrolling and media
+
+For automatic scrolling, select just the scrolling content. Avoid animated overlays and fixed toolbars. Keep the target unobstructed. Use Esc or the floating control to finish. For manual or horizontal capture, scroll down or right with overlap, press **F8** or **Add frame**, then finish. If seams repeat or alignment fails, try shorter steps.
+
+Choose audio inputs, camera and frame rate under **Settings → Recording**, then save recording settings. System audio, microphone and camera start disabled in the reviewed profile. The floating timer shows active inputs and provides pause and stop controls. The video editor supports playback, trim, append, mute, speed, crop, resize, frame export, GIF, SRT captions and fixed privacy masks. A private-text scan reads one selected frame. Fixed masks apply to the first clip. Review moving details and appended clips separately.
+
+Video requires local FFmpeg and FFprobe. Camera, sound devices, Windows speech recognizers and OCR language packs depend on the machine. Android capture requires ADB on PATH and an already authorized device. Silicon uses visible SDR pixels. HDR precision and protected surfaces are unsupported. The application has its own project format and does not provide Screenpresso Cloud, proprietary .presso layers or vendor publishing connectors.
+
+## Build, Cloud checks and recovery
+
+The tray executable is **Silicon.exe**. The second Rust binary, **SiliconStudio.exe**, is packaged as **Silicon.Studio.exe** to preserve the existing launcher and rollback behavior. The tray starts it only when needed. There is no C# application, WPF runtime or ZXing DLL dependency. PowerShell scripts handle building, packaging and per-user installation.
+
+Build on Windows x64 with current stable Rust MSVC, Visual Studio C++ build tools and the Windows SDK. Use `.\Build.ps1 -Online` for the first dependency download and `.\Build.ps1` for subsequent offline builds. The native package goes into `bin\Silicon-Rust`. Adding `-Test` runs synthetic checks. See [Cloud instructions](CLOUD-TESTS.md) for Linux and Windows CI. `.\CloudKit.ps1` produces a source-only ZIP. Add `-OfflineKit -Fetch` to bundle offline Linux dependencies.
+
+The separate `.\Install.ps1 -DryRun` preflight checks the expected per-user startup state, installation paths and F24 profile. An actual install verifies the new process and F24 before updating startup. Finish recordings and close editors first. Use **Restore Stillroom** or **Restore Screenpresso** in Start to roll back after installation. The original applications remain installed. They share the capture directory and may have different retention policies.
+
+The Windows tray accepts `--tray`, `--workspace`, `--region`, `--repeat`, `--monitor`, `--all`, `--window`, `--delay`, `--scroll`, `--manual`, `--horizontal`, `--ocr`, `--barcode`, `--color`, `--video`, `--record`, `--pin`, `--editor`, `--settings`, `--android` and `--quit`.

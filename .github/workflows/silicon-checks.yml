@@ -1,0 +1,27 @@
+name: Silicon Rust checks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install media utilities
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Exercise generated images, browser geometry, documents and media
+        run: cargo test --locked --release -- --test-threads=1 --nocapture
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile both native Windows binaries and run synthetic checks
+        shell: pwsh
+        run: ./Build.ps1 -Online -Test

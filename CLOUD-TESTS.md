@@ -1,0 +1,42 @@
+# Silicon Cloud handoff
+
+The ZIP contains a native Windows application written in Rust. Compiling the portable checks on Linux does not open a window, change the user's hotkeys or require access to the original computer. No remote repository is required for an attachment.
+
+## Instructions for the Cloud session
+
+Extract the archive and use the directory containing this file as the working directory. Use recent stable Rust with Cargo and a system linker. The Windows build used Rust 1.95. For complete movie coverage, provide FFmpeg and FFprobe on PATH with the H.264, AAC, GIF and PNG codecs available. The tests generate temporary source images, XML, video and audio fixtures. No private screenshots are required.
+
+With **Silicon-Rust-Source.zip** and access to the crates in Cargo.lock, use
+
+```sh
+cargo test --locked -j 2 -- --test-threads=1 --nocapture
+```
+
+With **Silicon-Cloud-Tests.zip**, keep the hidden portable/.cargo directory and run the following in Linux. This second bundle carries the first archive's exact Rust sources plus a platform-specific Cargo manifest and vendored sources. It needs no registry connection.
+
+```sh
+cd portable
+cargo test --locked --offline -j 2 -- --test-threads=1 --nocapture
+```
+
+Report the results for both Silicon and SiliconStudio. Include any skipped media coverage. A missing FFmpeg installation causes the generated movie check to print a diagnostic and return early. The benchmark printed by the image test is useful only in an optimized build. Add `--release` before the double dash for performance work. Timings cover encoding and clipboard preparation, excluding disk writes and Windows capture.
+
+## What the portable tests cover
+
+- Cross-application selection, including file manager panes, spreadsheet grids, office ribbons, media, editor splits, terminals, chat windows, custom title bars, embedded renderers, browser split views, scrollbar matching, nested controls and Tab cycling. Pixel fixtures include painted dividers, repeating grids, text, noisy images, high DPI and negative coordinates.
+- Screenshot encoders, pixel layout, output naming, collision handling, profile import, key validation and retained XML settings.
+- Vertical and horizontal stitching, fixed headers, rejection of ambiguous overlap and size limits.
+- Editor geometry, project reopening, masks, image effects, clipping and frames. Guide exports include HTML, DOCX, PDF and GIF.
+- Media processing and filter placement, synthetic frame export, clip trimming, masking, speed, sound handling, GIF conversion, appending and cancellation.
+
+## Windows verification
+
+Windows-only hooks, pixel capture, accessibility calls, OCR, speech, microphone, webcam, actual clipboard and shell integration cannot be verified by a Linux pass. On a disposable Windows runner with the Windows SDK, MSVC build tools and Rust installed, use `.\Build.ps1 -Online -Test`. This compiles both programs and exercises synthetic Windows checks. The included GitHub Actions workflow uses a manual trigger. It does not publish or install the app.
+
+Live acceptance requires a separate Windows desktop. When available, open a browser with several tabs and a visible favorites bar. With the pointer over the webpage, invoke Region or window. The default outline should include site navigation and the scrollbar while excluding the browser's tabs, address field, bookmarks and frame. Use Tab and Shift+Tab to cycle the detected regions. Repeat with the favorites bar hidden, a vertical tab strip, docked tools and a second monitor at a different scale. Try Shift for a whole window, Ctrl for a display, drag for a custom area and Esc to cancel. Verify returned pixels against the preview. Confirm recording, pause, resume and F24 stop on a generated test scene before switching startup.
+
+For a targeted Linux check, run `cargo test --locked --bin Silicon snap:: -- --nocapture` in the selected working directory. Add `--offline` for the bundled copy. These synthetic cases test the rectangle selection logic. They do not run Windows UI Automation.
+
+On the separate Windows desktop, also compare the file tree, list and preview in Explorer, a split code editor and terminal, a spreadsheet grid, a document ribbon and a chat conversation. Confirm the title bar selects the whole window, moving after Tab restores hover selection, and the selected region never changes between press and release. On an area confirmed to scroll, compare the normal click with the orange arrow. Only the latter should scroll. Verify the arrow is absent while selecting video and OCR regions. Check the saved image contains no overlay graphics.
+
+No automatic installation, startup modification, repository creation or upload occurs in these steps. The separately invoked installer targets the reviewed Windows profile and should stay off CI.
