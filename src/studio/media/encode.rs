@@ -318,19 +318,14 @@ impl Plan {
                         "yuv420p",
                     ]);
                     if audio {
-                        // Bound the audio in its own graph. Avoid using a muxer
-                        // cutoff to signal the end of a retimed filter chain.
+                        // The input -t already bounds the original samples.
+                        // Let the time-stretcher drain without an infinite pad.
                         if sound {
-                            let tempo = if rate == 1.0 {
-                                String::new()
-                            } else {
-                                format!("atempo={rate},")
-                            };
-                            cmd.arg("-filter_complex")
-                                .arg(format!(
-                                    "[0:a:0]asetpts=PTS-STARTPTS,{tempo}apad=whole_dur={seconds:.6},atrim=duration={seconds:.6}[track]"
-                                ))
-                                .args(["-map", "[track]"]);
+                            cmd.args(["-map", "0:a:0"]);
+                            if rate != 1.0 {
+                                cmd.arg("-af")
+                                    .arg(format!("asetpts=PTS-STARTPTS,atempo={rate}"));
+                            }
                         } else {
                             cmd.args(["-map", "1:a:0"]);
                         }

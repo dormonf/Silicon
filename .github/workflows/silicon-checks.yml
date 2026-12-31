@@ -59,8 +59,19 @@ jobs:
         timeout-minutes: 3
         run: cargo test --locked --bin Silicon -- --test-threads=1 --nocapture
       - name: Exercise Studio, document and media exports
+        id: studio
         timeout-minutes: 3
         run: cargo test --locked --bin SiliconStudio -- --test-threads=1 --nocapture
+      - name: Isolate FFmpeg filter failures on generated silence
+        if: failure() && steps.studio.outcome == 'failure'
+        timeout-minutes: 2
+        run: |
+          cd "$RUNNER_TEMP"
+          ffmpeg -loglevel error -f lavfi -i 'color=white:s=320x240:r=25:d=2' -f lavfi -i 'anullsrc=r=48000:cl=stereo:d=2' -c:v libx264 -c:a aac source.mp4
+          for af in 'anull' 'atempo=1.5' 'aresample=44100,atempo=1.5' 'atempo=1.5,apad=whole_dur=1' 'asetrate=72000,aresample=48000'; do
+            echo "Testing $af"
+            timeout -k 1 4 ffmpeg -y -loglevel error -ss 0.2 -t 1.5 -i source.mp4 -vf 'setpts=(PTS-STARTPTS)/1.5,fps=30' -af "$af" -c:v libx264 -c:a aac sample.mp4 && echo OK || echo "Exit $?"
+          done
   windows:
     if: inputs.platform != 'linux'
     runs-on: windows-2025
