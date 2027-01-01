@@ -17,11 +17,17 @@ foreach ($launch in 1,2) {
     $start = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     if ($launch -eq 2 -and $previous -lt ($start + 23 * 3600)) { throw 'Expected a future daily check' }
     $watch = [Diagnostics.Stopwatch]::StartNew()
-    $tray = Start-Process $Exe -ArgumentList '--tray' -WindowStyle Hidden -PassThru
+    $options = @{ ArgumentList = '--tray' }
+    if ($launch -eq 2 -and ([xml](Get-Content $settings -Raw)).Preferences.WelcomePending -eq 'false') {
+        # Check for updates on a normal minimized launch as well as --tray.
+        $options = @{}
+    }
+    $tray = Start-Process $Exe @options -WindowStyle Hidden -PassThru
     try {
         do {
             Start-Sleep -Milliseconds 200
             if ($tray.HasExited) { throw 'Tray exited during startup' }
+            if (Get-Process -Name 'Silicon.Studio' -ErrorAction SilentlyContinue) { throw 'Unexpected Studio during tray startup' }
             $next = [long](Get-Content -LiteralPath $stamp -Raw -ErrorAction SilentlyContinue)
             $message = Get-Content -LiteralPath $status -Raw -ErrorAction SilentlyContinue
             if ($watch.Elapsed.TotalSeconds -gt 45) { throw "No fresh startup check. $message" }

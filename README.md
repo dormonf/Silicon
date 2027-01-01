@@ -6,6 +6,8 @@ Run the MSI and open **Silicon** from Start. For the ZIP, extract all files toge
 
 On a new profile, press **Ctrl+Alt+S** to capture a region. The first launch offers to review shortcuts from Screenpresso, ShareX and Greenshot in standard local folders. Select **Review shortcuts** to read a configuration, check the actions to copy and choose **Import selected**. You can also keep the defaults and return to **Settings → Shortcuts → Import shortcuts** later. Unsupported actions, including numeric ShareX job IDs, are skipped. Only shortcuts are copied. If another tool still holds a key, exit that tool or reassign the shortcut.
 
+**After setup, Silicon starts in the system tray.** Your capture shortcuts work immediately. Click the tray icon or open Silicon again to see your library. To open the library on every normal launch, clear **Settings → Workspace → Start minimized to the system tray** and save. An explicit `--workspace` command always opens the library. The `--tray` command always starts quietly.
+
 New installations save to **Pictures\\Silicon** and reuse any existing Silicon profile. Right-click the tray icon and choose **Quit Silicon** to exit. Uninstall through Windows Settings or delete the extracted ZIP folder. Captures, settings and projects are preserved.
 
 Silicon is a local screenshot and recording utility. Both the tray app and the on-demand Studio application are written in Rust. The interface uses white, charcoal and orange. Windows supplies accessibility, OCR, speech and sharing services. Recording and conversion use the external FFmpeg tools.

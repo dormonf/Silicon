@@ -122,6 +122,7 @@ impl Settings {
         }
         let mut doc = prefs::encode(latest, &p).map_err(|e| (Page::Shortcuts, e))?;
         for (tag, enabled) in [
+            ("StartMinimized", p.start_minimized),
             ("OnTop", self.on_top),
             ("Watch", self.watch),
             ("CopyTextImmediately", self.copy_text),
@@ -384,6 +385,11 @@ impl Settings {
         folder_field(ui, "Save As folder", &mut self.save_as);
         ui.add_space(11.);
         heading(ui, "Window behavior");
+        ui.checkbox(
+            &mut self.profile.start_minimized,
+            "Start minimized to the system tray",
+        )
+        .on_hover_text("Click the tray icon or open Silicon again to see your captures.");
         ui.checkbox(&mut self.on_top, "Keep the workspace on top");
         ui.checkbox(&mut self.watch, "Watch for files added by other apps");
         ui.horizontal(|ui| {

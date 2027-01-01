@@ -47,6 +47,8 @@ pub struct Profile {
     pub clipboard_only: bool,
     pub sound: bool,
     pub automatic_updates: bool,
+    pub start_minimized: bool,
+    pub welcome_pending: bool,
     pub delay: u32,
     pub keys: Vec<String>,
     pub last: Rect,
@@ -63,6 +65,8 @@ impl Default for Profile {
             clipboard_only: false,
             sound: false,
             automatic_updates: true,
+            start_minimized: true,
+            welcome_pending: false,
             delay: 3,
             keys: Vec::new(),
             last: Rect::default(),
@@ -127,6 +131,8 @@ impl Profile {
                         ("Preferences", "AutomaticUpdates") => {
                             p.automatic_updates = item != "false"
                         }
+                        ("Preferences", "StartMinimized") => p.start_minimized = item != "false",
+                        ("Preferences", "WelcomePending") => p.welcome_pending = item == "true",
                         ("Preferences", "ToClipboard") => p.clipboard = item != "false",
                         ("Preferences", "OnlyClipboard") => p.clipboard_only = item == "true",
                         ("Preferences", "Sound") => p.sound = item == "true",

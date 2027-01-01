@@ -330,8 +330,7 @@ impl Service {
             }
         }
     }
-    fn bind(&mut self) -> Result<(), String> {
-        let p = Profile::load(&self.dir)?;
+    fn bind(&mut self, p: Profile) -> Result<(), String> {
         self.unregister();
         self.keys = p.keys;
         let mut status = vec![std::process::id().to_string(), String::new()];
@@ -499,14 +498,14 @@ impl Service {
                 WM_TIMER if msg.wParam == 2 && self.paused && !flag("Settings") => {
                     self.paused = false;
                     KillTimer(self.window, 2);
-                    self.bind()?;
+                    self.bind(Profile::load(&self.dir)?)?;
                 }
                 RELOAD => {
                     #[cfg(all(feature = "distribution", target_arch = "x86_64"))]
                     self.updates.reload(&self.dir);
                     self.paused = false;
                     KillTimer(self.window, 2);
-                    self.bind()?;
+                    self.bind(Profile::load(&self.dir)?)?;
                 }
                 #[cfg(all(feature = "distribution", target_arch = "x86_64"))]
                 n if n == WM_APP + 67 || (n == WM_TIMER && msg.wParam == 4) => {
@@ -592,10 +591,11 @@ pub fn main() {
     }
 }
 fn start() -> Result<(), String> {
-    let arg = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "--workspace".into());
-    let action = arg.trim_start_matches('-');
+    let arg = std::env::args().nth(1);
+    let action = arg
+        .as_deref()
+        .unwrap_or("--workspace")
+        .trim_start_matches('-');
     let launch = if action == "tray" {
         None
     } else {
@@ -640,6 +640,14 @@ fn start() -> Result<(), String> {
             return Err("Failed to initialize Silicon settings.".into());
         }
     }
+    // Only a plain cold launch may suppress the library. The existing-tray
+    // path above always treats a second plain launch as an open request.
+    let profile = Profile::load(&dir)?;
+    let launch = if arg.is_none() && profile.start_minimized && !profile.welcome_pending {
+        None
+    } else {
+        launch
+    };
     unsafe {
         let instance = GetModuleHandleW(null());
         let icon = LoadIconW(instance, 1usize as _);
@@ -687,7 +695,7 @@ fn start() -> Result<(), String> {
         };
         let taskbar = RegisterWindowMessageW(w!("TaskbarCreated"));
         TASKBAR.store(taskbar, Ordering::Relaxed);
-        app.bind()?;
+        app.bind(profile)?;
         #[cfg(all(feature = "distribution", target_arch = "x86_64"))]
         SetTimer(window, 4, 5000, None);
         if let Some(id) = launch {

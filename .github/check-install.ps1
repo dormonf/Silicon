@@ -48,7 +48,7 @@ $stub = Join-Path $env:APPDATA 'Greenshot'
 New-Item -ItemType Directory -Path $stub | Out-Null
 Set-Content -LiteralPath "$stub\Greenshot.ini" -Value @('[Core]', 'RegionHotkey=F9', 'WindowHotkey=Alt + PrintScreen')
 $original = (Get-FileHash -LiteralPath "$stub\Greenshot.ini").Hash
-$tray = Start-Process $app -ArgumentList '--tray' -PassThru -WindowStyle Hidden
+$tray = Start-Process $app -PassThru -WindowStyle Hidden
 try {
     for ($i=0;$i -lt 100 -and !(Test-Path $ready);$i++) { Start-Sleep -Milliseconds 150 }
     $status = Get-Content -LiteralPath $ready
@@ -59,7 +59,7 @@ try {
         throw 'Expected a new, clean distribution profile'
     }
     Write-Host 'PASS first launch, clean library, welcome flag and shortcut registration'
-    Send-SiliconCommand '--workspace'
+    # The first normal launch must show setup without any extra command.
     for ($i=0;$i -lt 80;$i++) {
         $studio = Get-Process -Name 'Silicon.Studio' -ErrorAction SilentlyContinue | Where-Object MainWindowHandle | Select-Object -First 1
         if ($studio) { break }
@@ -77,6 +77,7 @@ public static class SiliconTestBounds {
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wp, IntPtr lp);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out Bounds rect);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr dc, uint flags);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, string title);
 }
 '@
     $rect = New-Object SiliconTestBounds+Bounds
@@ -163,6 +164,65 @@ if (!$studio.WaitForExit(10000)) {
     $studio.Refresh()
     throw "Workspace did not exit. Window=$($studio.MainWindowHandle) Responding=$($studio.Responding)"
 }
+function Test-SiliconWindowLaunch([string]$mode) {
+    $argsForTray = @{}
+    if ($mode -eq 'explicit') { $argsForTray.ArgumentList = '--workspace' }
+    $hostProcess = Start-Process $app @argsForTray -PassThru -WindowStyle Hidden
+    $library = $null
+    try {
+        for ($i=0; $i -lt 100; $i++) {
+            $info = Get-Content -LiteralPath $ready -ErrorAction SilentlyContinue
+            if ($info -and $info[0] -eq "$($hostProcess.Id)" -and $info[1] -eq 'Ctrl+Alt+S') { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($i -eq 100) { throw "No tray or shortcut during $mode" }
+        if ($mode -in 'second launch','tray click') {
+            # A tray-only start must not even spawn Studio, including a hidden window.
+            for ($i=0; $i -lt 20; $i++) {
+                if ($hostProcess.HasExited -or (Get-Process -Name 'Silicon.Studio' -ErrorAction SilentlyContinue)) {
+                    throw "Expected only the tray before $mode"
+                }
+                Start-Sleep -Milliseconds 100
+            }
+            if ($mode -eq 'second launch') {
+                $open = Start-Process $app -PassThru -WindowStyle Hidden
+                if (!$open.WaitForExit(10000) -or $open.ExitCode) { throw 'Second launch did not forward to the tray' }
+            } else {
+                # Deliver the left-button notification used by the Windows shell.
+                $window = [SiliconTestBounds]::FindWindowW('Silicon.Capture.Host.v1','Silicon')
+                if (!$window -or ![SiliconTestBounds]::PostMessageW($window,(0x8000 + 60),[IntPtr]0,[IntPtr]0x202)) {
+                    throw 'Tray click notification failed'
+                }
+            }
+        }
+        for ($i=0; $i -lt 100; $i++) {
+            $library = Get-Process -Name 'Silicon.Studio' -ErrorAction SilentlyContinue | Where-Object MainWindowHandle | Select-Object -First 1
+            if ($library) { break }
+            Start-Sleep -Milliseconds 150
+        }
+        Start-Sleep -Milliseconds 1000
+        if (!$library -or $library.HasExited -or $library.Path -ne "$appDir\Silicon.Studio.exe" -or
+            $hostProcess.HasExited -or (Get-Content $ready -First 1) -ne "$($hostProcess.Id)" -or
+            ([xml](Get-Content "$dir\Settings.xml" -Raw)).Preferences.WelcomePending -ne 'false' -or
+            @(Get-Process -Name 'Silicon.Studio').Count -ne 1) {
+            throw "Expected one visible library on the original tray during $mode"
+        }
+        Write-Host "PASS $mode opened one library on the same tray after setup"
+    } finally {
+        if (!$hostProcess.HasExited) { Send-SiliconCommand '--quit' }
+        if (!$hostProcess.WaitForExit(10000) -or ($library -and !$library.WaitForExit(10000))) { throw "Exit failed for $mode" }
+    }
+}
+Test-SiliconWindowLaunch 'second launch'
+Test-SiliconWindowLaunch 'tray click'
+Test-SiliconWindowLaunch 'explicit'
+$settingsPath = Join-Path $dir 'Settings.xml'
+$prior = [IO.File]::ReadAllText($settingsPath)
+try {
+    $doc = $prior -replace '<StartMinimized>[^<]*</StartMinimized>', ''
+    [IO.File]::WriteAllText($settingsPath, $doc.Replace('</Preferences>', '<StartMinimized>false</StartMinimized></Preferences>'))
+    Test-SiliconWindowLaunch 'minimize disabled'
+} finally { [IO.File]::WriteAllText($settingsPath, $prior) }
 foreach ($lib in $testLibraries) {
     $copy = Join-Path $appDir $lib.Name
     if ((Get-FileHash -LiteralPath $copy).Hash -eq (Get-FileHash -LiteralPath $lib.FullName).Hash) {

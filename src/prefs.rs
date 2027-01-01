@@ -246,10 +246,27 @@ mod tests {
         let xml = distribution(home).unwrap();
         let p = Profile::parse(&xml).unwrap();
         assert_eq!(p.folder, home.join("Pictures").join("Silicon"));
+        assert!(p.welcome_pending);
+        assert!(p.start_minimized);
         assert_eq!(p.keys[0], "Ctrl+Alt+S");
         assert!(p.keys[1..].iter().all(String::is_empty));
         assert_eq!(strings(&xml, "Workspaces").len(), 1);
         assert!(!xml.contains("Screenpresso"));
+    }
+    #[test]
+    fn existing_profiles_start_in_tray_unless_disabled() {
+        let mut xml = fresh(Path::new("Library"), "").unwrap();
+        let p = Profile::parse(&xml).unwrap();
+        assert!(p.start_minimized);
+        assert!(!p.welcome_pending);
+        set(&mut xml, "StartMinimized", "false");
+        let p = Profile::parse(&xml).unwrap();
+        assert!(!p.start_minimized);
+        assert!(
+            !Profile::parse(&encode(xml, &p).unwrap())
+                .unwrap()
+                .start_minimized
+        );
     }
     #[test]
     fn settings_preserve_unknown_and_empty_shortcuts() {

@@ -2,7 +2,7 @@
 # replacement feed, injected settings or timer manipulation in this test.
 param(
     [Parameter(Mandatory)][ValidateSet('msi','zip')][string]$Package,
-    [Parameter(Mandatory)][ValidateSet('1.1.0','1.1.1','1.1.2')][string]$Baseline
+    [Parameter(Mandatory)][ValidateSet('1.1.0','1.1.1','1.1.2','1.1.3')][string]$Baseline
 )
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
@@ -21,6 +21,10 @@ $hash = @{
     '1.1.2' = @{
         msi = 'c17d79a84543fd84afa364a9b28716e57b60fbe455be0324c02bcb178f6f538d'
         zip = 'bf7bbb7b8380735bf99c6fd76ed907cfd71444eaecfb891590283bc2e0653763'
+    }
+    '1.1.3' = @{
+        msi = '6c5b35efb842c73e4946f1519b9326c95d80317e0cd730e530da1fc30da574db'
+        zip = 'df7ddaf004ff986a5d5f67c2521c5fc6d432274874fd0f29f81f2c87f69f3aab'
     }
 }
 $data = Join-Path $env:LOCALAPPDATA 'Silicon'
@@ -124,6 +128,6 @@ if ($new.HasExited -or (Get-Content $ready -First 1) -ne "$($new.Id)") {throw 'T
 Write-Host 'PASS both executable versions, all four package hashes, install type, cleanup and post-update capture'
 $quit = Start-Process $exe -ArgumentList '--quit' -WindowStyle Hidden -PassThru
 if (!$quit.WaitForExit(10000) -or $quit.ExitCode -or !$new.WaitForExit(10000)) {throw 'Updated tray did not quit'}
-if ($Baseline -eq '1.1.2') {
+if ($Baseline -in '1.1.2','1.1.3') {
     & "$PSScriptRoot\check-startup.ps1" -Exe $exe
 }
