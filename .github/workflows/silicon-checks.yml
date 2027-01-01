@@ -9,7 +9,7 @@ on:
       apps:
         description: Extra live Windows applications
         type: choice
-        options: [all, explorer, code, sheets, discord, webexcel, none]
+        options: [all, explorer, code, sheets, discord, webexcel, online, none]
         default: all
       platform:
         description: Systems to test
@@ -105,7 +105,7 @@ jobs:
           foreach ($case in @('capture::hosted_controls::native_panes_and_scroll_indicators', 'capture::hosted::real_app_snapping')) {
             if ($cases -notcontains ("${case}: test")) { throw "Missing hosted case $case" }
           }
-          foreach ($module in @('explorer','code','excel')) {
+          foreach ($module in @('explorer','code','excel','discord','webexcel')) {
             if (!($cases -match "^capture::hosted_${module}::.+: test$")) { throw "Missing hosted module $module" }
           }
       - name: Cache compiled dependencies for future checks
@@ -154,6 +154,22 @@ jobs:
         run: |
           & ./.github/hosted-apps.ps1 Calc
           cargo test --locked --bin Silicon capture::hosted_excel:: -- --ignored --test-threads=1 --nocapture
+      - name: Microsoft Excel web public sample workbook
+        if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' && (inputs.apps == 'all' || inputs.apps == 'webexcel' || inputs.apps == 'online') }}
+        timeout-minutes: 4
+        env:
+          SILICON_HOSTED_UI: '1'
+        run: |
+          & ./.github/hosted-apps.ps1 WebExcel
+          cargo test --locked --bin Silicon capture::hosted_webexcel:: -- --ignored --test-threads=1 --nocapture
+      - name: Discord desktop signed-out form
+        if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' && (inputs.apps == 'all' || inputs.apps == 'discord' || inputs.apps == 'online') }}
+        timeout-minutes: 7
+        env:
+          SILICON_HOSTED_UI: '1'
+        run: |
+          & ./.github/hosted-apps.ps1 Discord
+          cargo test --locked --bin Silicon capture::hosted_discord:: -- --ignored --test-threads=1 --nocapture
       - name: Windows regression checks
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: cargo test --locked -- --test-threads=1 --nocapture
