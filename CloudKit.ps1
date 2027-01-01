@@ -8,7 +8,7 @@ $dist=Join-Path $PSScriptRoot 'dist'
 $stage=Join-Path $PSScriptRoot ('build\source-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($dist)
 [void][IO.Directory]::CreateDirectory($stage)
-$files=@('Cargo.toml','Cargo.lock','build.rs','app.manifest','Silicon.rc','assets\Silicon.ico','CloudKit.ps1','CLOUD-TESTS.md','README.md','Icon.ps1','Build.ps1','Install.ps1','Restore.ps1','.gitignore','.github\workflows\silicon-checks.yml')
+$files=@('Cargo.toml','Cargo.lock','build.rs','app.manifest','Silicon.rc','assets\Silicon.ico','CloudKit.ps1','CLOUD-TESTS.md','AGENTS.md','README.md','Icon.ps1','Build.ps1','Install.ps1','Restore.ps1','.gitignore','.github\workflows\silicon-checks.yml','.github\hosted-apps.ps1')
 $files+=Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Recurse -File -Filter '*.rs' | ForEach-Object { $_.FullName.Substring($PSScriptRoot.Length+1) }
 foreach ($file in $files) {
     $out=Join-Path $stage $file

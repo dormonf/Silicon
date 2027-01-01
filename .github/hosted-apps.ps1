@@ -73,6 +73,14 @@ switch ($App) {
         Confirm-SiliconSigner $binary.FullName 'Discord Inc'
         Write-Host "Discord processes after install $(@(Get-Process -Name Discord -ErrorAction SilentlyContinue).Count)"
         Set-SiliconApp SILICON_DISCORD_EXE $binary.FullName
+        $launcher = Join-Path $env:LOCALAPPDATA 'Discord\Update.exe'
+        if (Test-Path -LiteralPath $launcher) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $launcher
+            if ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match 'Discord Inc') {
+                Set-SiliconApp SILICON_DISCORD_LAUNCHER $launcher
+            } else { Write-Host 'Using the verified Discord.exe directly' }
+        }
+        "SILICON_DISCORD_EXE=$($binary.FullName)" >> $env:GITHUB_ENV
     }
     'WebExcel' {
         # Public Microsoft Learn workbook only. Never pass a private document to Office Online.

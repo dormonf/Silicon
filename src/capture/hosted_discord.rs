@@ -169,13 +169,19 @@ impl Drop for Apartment {
 #[test]
 #[ignore = "requires an opted-in GitHub-hosted Windows desktop with signed-out Discord"]
 fn desktop_windows() {
-    exercise(false);
+    exercise(false, true);
+}
+
+#[test]
+#[ignore = "requires the hosted Discord desktop form to be available"]
+fn signed_out_fields() {
+    exercise(false, false);
 }
 
 #[test]
 #[ignore = "requires an opted-in GitHub-hosted Windows desktop with Edge"]
 fn signed_out_web() {
-    exercise(true);
+    exercise(true, false);
 }
 
 // A new client first displays its standalone updater. Limit this check to
@@ -259,7 +265,14 @@ fn startup_snap(targets: &Targets, root: HWND, outer: Rect) -> bool {
     true
 }
 
-fn exercise(web: bool) {
+fn report_readiness(ready: bool) {
+    use std::io::Write;
+    let path = env::var_os("GITHUB_OUTPUT").expect("runner step outputs");
+    let mut step = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    writeln!(step, "form_ready={ready}").unwrap();
+}
+
+fn exercise(web: bool, startup_only: bool) {
     for (key, value) in [
         ("GITHUB_ACTIONS", "true"),
         ("RUNNER_OS", "Windows"),
@@ -310,10 +323,10 @@ fn exercise(web: bool) {
     let mut attempts = 0;
     let mut startup = false;
     let mut saw_form_window = false;
-    let mut update_failure = false;
+    let mut updater_polls = 0;
     let mut last = String::new();
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(if web { 40 } else { 155 }) {
+    while start.elapsed() < Duration::from_secs(if startup_only { 125 } else { 40 }) {
         let targets = Targets::collect(screen);
         let mut state = "no visible app window".to_owned();
         let mut visible = false;
@@ -350,7 +363,12 @@ fn exercise(web: bool) {
                 }
                 if let Some(status) = unsafe { startup_status(&api, root) } {
                     state.push_str(&format!(" startup={status}"));
-                    update_failure |= matches!(status, "update failed" | "retrying");
+                    if matches!(
+                        status,
+                        "update failed" | "retrying" | "checking for updates"
+                    ) {
+                        updater_polls += 1;
+                    }
                 }
             } else if outer.w > 440 || !fields.is_empty() {
                 saw_form_window = true;
@@ -367,6 +385,13 @@ fn exercise(web: bool) {
             }) else {
                 continue;
             };
+            if startup_only {
+                if !startup && !startup_snap(&targets, root, outer) {
+                    continue;
+                }
+                report_readiness(true);
+                return;
+            }
             println!("Discord.exe {state}");
             let surface = Surface::freeze(outer).expect("cannot freeze the signed-out window");
             let email = verify(
@@ -414,9 +439,14 @@ fn exercise(web: bool) {
                         "--force-renderer-accessibility",
                         "https://discord.com/login",
                     ]);
+            } else if let Some(update) = env::var_os("SILICON_DISCORD_LAUNCHER") {
+                // Use the same installed Squirrel launcher as the Windows shortcut.
+                let path = PathBuf::from(update);
+                app = Command::new(&path);
+                app.current_dir(path.parent().unwrap())
+                    .args(["--processStart", "Discord.exe"]);
             } else {
-                app.current_dir(exe.parent().unwrap())
-                    .arg("--force-renderer-accessibility");
+                app.current_dir(exe.parent().unwrap());
             }
             let child = app
                 .stdin(Stdio::null())
@@ -443,8 +473,18 @@ fn exercise(web: bool) {
         }
         sleep(Duration::from_millis(1000));
     }
-    if !web && startup && update_failure && !saw_form_window && attempts == 0 {
-        println!("::warning::SKIP Discord desktop sign-in form. The official updater reported failure. Only startup window snapping was exercised.");
+    // Only the dedicated startup test may report an unavailable form. The
+    // separate signed_out_fields check is strict, with no success-on-timeout.
+    if startup_only
+        && startup
+        && !saw_form_window
+        && updater_polls >= 30
+        && ["checking for updates", "update failed", "retrying"]
+            .iter()
+            .any(|&s| last.ends_with(s))
+    {
+        println!("::warning::SKIP Discord desktop form. Still in updater after {updater_polls} checks. Only desktop startup snapping verified.");
+        report_readiness(false);
         return;
     }
     panic!("Discord signed-out form not verified: {last}");
