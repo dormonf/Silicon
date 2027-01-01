@@ -151,7 +151,11 @@ impl Axis {
         let mut support = vec![0u64; length as usize];
         let mut line = Vec::with_capacity(length as usize);
         for i in 0..samples {
-            let at = ((2 * i + 1) as i32 * cross) / (2 * samples as i32);
+            // Vary the phase within each strip. Uniformly spaced samples
+            // can all land on the same stroke of a repeated editor line.
+            // Keep the lanes ordered and the original fixed read budget.
+            let phase = (i * 37 + 29) % 61 + 2;
+            let at = (((64 * i + phase) as i64 * i64::from(cross)) / (64 * samples) as i64) as i32;
             lanes.push(at);
             line.clear();
             line.extend((0..length).map(|k| pixel(k, at)));
@@ -308,6 +312,22 @@ mod tests {
         assert_eq!(layout.at((114, 210)), [r(50, 30, 298, 700)]);
         assert_eq!(layout.at((350, 210)), [r(350, 30, 800, 700)]);
         assert!(layout.at((349, 210)).is_empty());
+    }
+
+    #[test]
+    fn repeated_text_at_the_sampling_pitch_is_not_a_vertical_divider() {
+        let client = r(0, 0, 1024, 720);
+        let layout = Layout::scan(client, 96, |x, y| {
+            let c = if x < 308 {
+                45
+            } else if (386..389).contains(&x) && (3..12).contains(&(y % 15)) {
+                20
+            } else {
+                212
+            };
+            [c, c, c, 255]
+        });
+        assert_eq!(layout.at((660, 320)), [r(308, 0, 716, 720)]);
     }
 
     #[test]

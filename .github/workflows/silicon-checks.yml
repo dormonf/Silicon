@@ -9,7 +9,7 @@ on:
       apps:
         description: Extra live Windows applications
         type: choice
-        options: [all, explorer, code, sheets, discord, webexcel, online, none]
+        options: [all, explorer, code, workspace, sheets, discord, webexcel, online, none]
         default: all
       platform:
         description: Systems to test
@@ -132,14 +132,14 @@ jobs:
         run: |
           cargo test --locked --bin Silicon capture::hosted:: -- --ignored --test-threads=1 --nocapture
       - name: File Explorer navigation and file list
-        if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' && (inputs.apps == 'all' || inputs.apps == 'explorer') }}
+        if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' && (inputs.apps == 'all' || inputs.apps == 'explorer' || inputs.apps == 'workspace') }}
         timeout-minutes: 3
         env:
           SILICON_HOSTED_UI: '1'
         run: |
           cargo test --locked --bin Silicon capture::hosted_explorer:: -- --ignored --test-threads=1 --nocapture
       - name: VS Code sidebar and text editor
-        if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' && (inputs.apps == 'all' || inputs.apps == 'code') }}
+        if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' && (inputs.apps == 'all' || inputs.apps == 'code' || inputs.apps == 'workspace') }}
         timeout-minutes: 6
         env:
           SILICON_HOSTED_UI: '1'

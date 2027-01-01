@@ -71,6 +71,30 @@ fn explorer_picks_the_hovered_pane_instead_of_a_folder_label() {
 }
 
 #[test]
+fn collection_metadata_edit_yields_to_the_file_list_and_stays_on_tab() {
+    let c = app((602, 422));
+    let files = r(290, 206, 624, 432);
+    let list = hit(Kind::Scroll, files);
+    let row = hit(Kind::Item, r(304, 405, 598, 24));
+    let column = hit(Kind::Editor, r(562, 408, 144, 19));
+    let candidates = [
+        hit(Kind::Panel, files),
+        list,
+        hit(Kind::Scrollable, files),
+        row,
+        column,
+    ];
+    let choices_at_row = choices(&c, &candidates);
+    assert_eq!(choices_at_row[0], list);
+    assert!(choices_at_row.contains(&column));
+    assert!(scroll_target(choices_at_row[0].rect, &candidates, 17));
+    assert_eq!(choices(&c, &[list, column])[0], column);
+    assert_eq!(choices(&c, &[row, column])[0], column);
+    let editor = hit(Kind::Editor, r(310, 215, 575, 381));
+    assert_eq!(choices(&c, &[list, row, editor])[0], editor);
+}
+
+#[test]
 fn chromium_desktop_windows_choose_ide_editor_terminal_and_chat_panes() {
     assert!(browser_executable(r"C:\Browser\CHROME.EXE"));
     for process in [

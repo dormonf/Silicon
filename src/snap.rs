@@ -298,10 +298,33 @@ pub(crate) fn choices(context: &Context, raw: &[Region]) -> Vec<Region> {
     let in_group = nested
         .iter()
         .any(|r| matches!(r.kind, Kind::Toolbar | Kind::Scroll) && !extended(r.rect));
+    // A details row can expose individual metadata columns as Edit controls
+    // even without an inline edit in progress. Keep these as Tab stops. Do
+    // not demote an ordinary search box or the editor of a split document.
+    let rows: Vec<Rect> = nested
+        .iter()
+        .filter_map(|hit| {
+            let row = hit.rect;
+            (hit.kind == Kind::Item
+                && row.h <= px(64)
+                && nested.iter().any(|group| {
+                    group.kind == Kind::Scroll
+                        && meaningful(group.rect)
+                        && group.rect.h >= row.h.saturating_mul(3)
+                        && clip(row, group.rect) == Some(row)
+                }))
+            .then_some(row)
+        })
+        .collect();
     let rank = |r: &Region| {
         let rect = r.rect;
         let large = meaningful(rect);
         let tier = match r.kind {
+            Kind::Editor | Kind::Control | Kind::Media
+                if rows.iter().any(|&row| clip(rect, row) == Some(rect)) =>
+            {
+                6
+            }
             Kind::Editor if rect.w >= px(56) && rect.h >= px(15) => 0,
             Kind::Media if large => 0,
             Kind::Toolbar if rect.w >= px(80) || rect.h >= px(80) => 1,
@@ -320,7 +343,7 @@ pub(crate) fn choices(context: &Context, raw: &[Region]) -> Vec<Region> {
             Kind::Control | Kind::Media | Kind::Editor => 6,
             _ => 7,
         };
-        (tier, area(rect))
+        (tier, area(rect), r.kind == Kind::Panel)
     };
     nested.sort_by_key(rank);
     let leaf = nested.partition_point(|r| rank(r).0 < 6);

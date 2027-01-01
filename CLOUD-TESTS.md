@@ -12,6 +12,22 @@ The Windows job exercises the Rust hover selector against real Win32 child windo
 
 Use `platform=windows` or `platform=linux` to repeat just one job. Set `desktop=false` to omit the interactive Windows cases. This manual workflow consumes GitHub Actions minutes only when dispatched. It never deploys, installs Silicon or changes startup or hotkeys.
 
+### Extended hosted checks
+
+Set the workflow's `apps` input to select extra live applications. It defaults to `all`. Select `none` to keep only the core checks. Both paths run on disposable GitHub-hosted Windows sessions. All interactive tests require `desktop=true`.
+
+| Value | What the Windows job checks |
+| --- | --- |
+| `explorer` | A generated folder in File Explorer. Compare the navigation tree, name and metadata columns, scroll indicators, Tab cycling and caption to actual Windows bounds. |
+| `workspace` | Both File Explorer and VS Code. |
+| `code` | A fresh VS Code profile with generated files. Compare the text editor and Explorer sidebar to independently measured paint, including the first preview. |
+| `sheets` | Launch a generated worksheet in LibreOffice Calc and, when present, Excel desktop. Compare the filled cells and toolbar with the selections. Missing desktop Excel is logged separately. |
+| `webexcel` | Open Microsoft's public Financial Sample workbook in Excel for the web inside a clean Edge profile. Verify worksheet rows, page bounds and exclusion of browser controls. This tests the web viewport, not the native Excel grid. |
+| `discord` | Inspect the signed-out Discord desktop form by control geometry alone. No sign-in or typing. This does not cover private conversations or channels. |
+| `online` | Run both the Excel web and Discord checks. |
+
+The expanded job downloads the selected applications from their vendors and verifies Windows signatures before launching them. It uses no personal profile, uploads no screenshots and stores no installer on a developer machine. A failed download or missing reference geometry fails the relevant check. The job continues with the remaining apps to preserve diagnostics. VS Code and Discord are current stable builds, so check the recorded versions when comparing runs.
+
 ## Instructions for the Cloud session
 
 Use the repository root or extract the source archive. Use recent stable Rust with Cargo and a system linker. The Windows build used Rust 1.95. For complete movie coverage, provide FFmpeg and FFprobe on PATH with the H.264, AAC, GIF and PNG codecs available. The tests generate temporary source images, XML, video and audio fixtures. No private screenshots are required.

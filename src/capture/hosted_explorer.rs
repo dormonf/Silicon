@@ -119,18 +119,10 @@ fn panes(root: HWND, outer: Rect) -> Result<(Rect, Rect), String> {
 fn check(root: HWND, screen: Rect) -> Result<(), String> {
     let outer = window_bounds(root, screen).ok_or("fixture window is hidden")?;
     let (tree, files) = panes(root, outer)?;
-    let targets = Targets {
-        screen,
-        windows: vec![(root, outer)],
-    };
-    // A uniform in-memory surface isolates native and UIA snapping. No
-    // desktop pixels or Explorer contents are copied, saved or uploaded.
-    let surface = Surface::new(outer.w, outer.h)?;
-    unsafe {
-        if PatBlt(surface.dc, 0, 0, outer.w, outer.h, WHITENESS) == 0 || GdiFlush() == 0 {
-            return Err(gdi::win_error("initialize Explorer test surface"));
-        }
-    }
+    let targets = Targets::collect(screen);
+    // Use the visible generated folder so visual fallback participates too.
+    // The frozen pixels never leave this process.
+    let surface = Surface::freeze(outer)?;
     let mut view = View {
         screen: outer,
         display: monitor_at(POINT {
@@ -151,12 +143,19 @@ fn check(root: HWND, screen: Rect) -> Result<(), String> {
         position: None,
     };
     let gutter = unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, view.dpi as u32) }.max(2) as u32;
-    for (case, native, sibling) in [("navigation", tree, files), ("files", files, tree)] {
+    for (case, native, sibling, fraction) in [
+        ("navigation", tree, files, 50),
+        ("file metadata", files, tree, 50),
+        ("file names", files, tree, 15),
+        ("file details", files, tree, 79),
+    ] {
         view.point = POINT {
-            x: native.x + native.w / 2,
+            x: native.x + native.w * fraction / 100,
             y: native.y + native.h / 2,
         };
-        if unsafe { GetAncestor(WindowFromPoint(view.point), GA_ROOT) } != root {
+        if targets.window_at(view.point) != Some((root, outer))
+            || unsafe { GetAncestor(WindowFromPoint(view.point), GA_ROOT) } != root
+        {
             return Err(format!("{case} target obscured at {native:?}"));
         }
         let mut hover = Hover::default();
@@ -212,6 +211,15 @@ fn check(root: HWND, screen: Rect) -> Result<(), String> {
         }
         if hover.scroll_target(sibling) || hover.scroll_target(outer) {
             return Err(format!("{case} scroll capability leaked outside the pane"));
+        }
+        hover.cycle(false);
+        let next = hover.select(&targets, &surface, view, false, false);
+        hover.cycle(true);
+        let back = hover.select(&targets, &surface, view, true, false);
+        if next.0 == selected || back.0 != selected {
+            return Err(format!(
+                "{case} Tab cycle failed: next={next:?} back={back:?}"
+            ));
         }
     }
 

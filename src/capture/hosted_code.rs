@@ -119,7 +119,9 @@ fn measured(surface: &Surface, outer: Rect, rgb: [u8; 3]) -> Option<Rect> {
         Some((first, last - first + 1))
     };
     let (x, w) = span(&cols, outer.h / 3)?;
-    let (y, h) = span(&rows, w / 3)?;
+    // A floating extension/status notification can obscure the bottom
+    // right of the editor. Sample the remaining painted strip as well.
+    let (y, h) = span(&rows, (w / 12).max(24))?;
     (w >= 100 && h >= outer.h / 2).then_some(Rect::new(outer.x + x, outer.y + y, w, h))
 }
 
@@ -171,9 +173,18 @@ fn probe(
     // A tree may exclude the Explorer heading and collapsed Outline/Timeline
     // sections. The editor may exclude a narrow glyph or scrollbar gutter.
     let px = |n: i32| (n * dpi + 48) / 96;
-    let (top, bottom) = if name == "Explorer" { (60, 48) } else { (8, 8) };
     let hits = hover.uia_hits();
-    let ok = !hits.is_empty()
+    // Two collapsed section headers can take 56 px. Accept the inset tree
+    // only when Windows independently identifies these exact list bounds.
+    let tree = name == "Explorer"
+        && hits
+            .iter()
+            .any(|h| h.kind == crate::snap::Kind::Scroll && h.rect == area);
+    let (top, bottom) = if tree { (64, 64) } else { (8, 8) };
+    let initial_width = (first.0.x - expected.x).abs() <= px(18)
+        && (first.0.right() - expected.right()).abs() <= px(18);
+    let ok = initial_width
+        && !hits.is_empty()
         && !matches!(role, "WINDOW" | "DISPLAY" | "CLIENT" | "PAGE")
         && area.contains(point)
         && outer.covers(area)
@@ -222,6 +233,7 @@ fn editor_and_explorer() {
     let deadline = Instant::now() + Duration::from_secs(45);
     let mut last = "no visible VS Code window for the launched process".to_string();
     let mut attempts = 0;
+    let mut consecutive = 0;
     while Instant::now() < deadline {
         sleep(Duration::from_millis(600));
         if let Some(status) = code.0.try_wait().unwrap() {
@@ -246,7 +258,8 @@ fn editor_and_explorer() {
             }
             let a = probe(root, outer, &targets, &surface, "Explorer", side, edit);
             let b = probe(root, outer, &targets, &surface, "Editor", edit, side);
-            if a && b {
+            consecutive = if a && b { consecutive + 1 } else { 0 };
+            if consecutive >= 2 {
                 return;
             }
             attempts += 1;
