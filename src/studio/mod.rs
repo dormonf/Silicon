@@ -210,6 +210,9 @@ fn skin(ctx: &egui::Context) {
         );
     }
     let strong_edges = contrast.dwFlags & HCF_HIGHCONTRASTON != 0;
+    apply_skin(ctx, strong_edges, motion != 0);
+}
+fn apply_skin(ctx: &egui::Context, strong_edges: bool, motion: bool) {
     // Apply both styles so late system-theme events cannot reset the toolbar.
     ctx.set_theme(egui::Theme::Light);
     ctx.all_styles_mut(|s| {
@@ -249,11 +252,7 @@ fn skin(ctx: &egui::Context) {
         s.spacing.interact_size.y = 28.;
         s.spacing.button_padding = Vec2::new(9., 5.);
         s.spacing.item_spacing = Vec2::new(7., 6.);
-        s.animation_time = if motion == 0 || strong_edges {
-            0.
-        } else {
-            0.095
-        };
+        s.animation_time = if !motion || strong_edges { 0. } else { 0.095 };
         s.text_styles
             .insert(egui::TextStyle::Heading, semibold(22.));
         s.text_styles
@@ -298,6 +297,64 @@ fn skin(ctx: &egui::Context) {
 }
 fn semibold(size: f32) -> egui::FontId {
     egui::FontId::new(size, egui::FontFamily::Name("Silicon Semibold".into()))
+}
+
+#[cfg(test)]
+#[test]
+fn compact_toolbar_supports_scaled_text_contrast_and_keyboard_focus() {
+    use controls::{toolbar, Icon};
+    for (scale, contrast, motion) in [(1., false, true), (1.5, true, true), (1.5, false, false)] {
+        let ctx = egui::Context::default();
+        apply_skin(&ctx, contrast, motion);
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(640., 100.),
+            )),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let mut tabbed = false;
+        for step in 0..3 {
+            if step == 1 {
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::Tab,
+                    physical_key: Some(egui::Key::Tab),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run(input.clone(), |ctx| {
+                assert_eq!(ctx.pixels_per_point(), scale);
+                assert_eq!(ctx.style().animation_time == 0., contrast || !motion);
+                if contrast {
+                    assert_eq!(ctx.style().visuals.widgets.inactive.bg_stroke.color, INK);
+                }
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let right = ui.max_rect().right();
+                    ui.horizontal(|ui| {
+                        brand(ui);
+                        let capture = toolbar(ui, Icon::Capture, "Capture", Some("Ctrl+Alt+S"));
+                        ui.add_space(36.);
+                        let record = toolbar(ui, Icon::Record, "Record", None);
+                        let settings = toolbar(ui, Icon::Settings, "Settings", None);
+                        assert!(
+                            settings.rect.right() <= right
+                                && record.rect.left() > capture.rect.right()
+                        );
+                        tabbed |= capture.has_focus() || record.has_focus() || settings.has_focus();
+                    });
+                });
+            });
+            input.events.clear();
+        }
+        assert!(tabbed);
+    }
 }
 fn orange(text: &str) -> egui::Button<'_> {
     egui::Button::new(RichText::new(text).font(semibold(14.)).color(INK))

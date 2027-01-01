@@ -588,6 +588,11 @@ mod tests {
         assert!(persist(&root, &path, &doc, b"replacement", false).is_err());
         assert_eq!(load_image(&path).unwrap(), pixels);
         assert!(reopen(&sidecar, &hash).unwrap().is_some());
+        let export = root.join("flattened.png");
+        write_flat(&export, &png).unwrap();
+        assert_eq!(load_image(&export).unwrap(), pixels);
+        assert!(!project_path(&root, &export).exists());
+        assert_eq!(fingerprint(&path).unwrap(), hash);
         fs::remove_dir_all(&root).unwrap();
     }
 

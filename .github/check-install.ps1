@@ -89,7 +89,7 @@ public static class SiliconTestBounds {
     Write-Host "Studio bounds $($rect.Left),$($rect.Top) to $($rect.Right),$($rect.Bottom) foreground=$focused"
     # Only render our own generated, empty test fixture. Never export a
     # desktop capture, a personal profile or any actual captured document.
-    New-Item -ItemType Directory -Path build\ui-review | Out-Null
+    New-Item -ItemType Directory -Path build\ui-review -Force | Out-Null
     function Save-SiliconFixture([string]$name) {
         if ($studio.HasExited -or $studio.MainWindowHandle -ne $hwnd -or $studio.Path -ne "$appDir\Silicon.Studio.exe") {throw 'Wrong test window'}
         if (Test-Path $folder) {

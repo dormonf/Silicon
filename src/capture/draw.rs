@@ -10,6 +10,7 @@ const CHARCOAL: u32 = 0x00201B18;
 const WHITE: u32 = 0x00FFFFFF;
 const SECONDARY: u32 = 0x00615952;
 const RULE: u32 = 0x00DEDAD6;
+const KEY_BG: u32 = 0x00F7F4F2;
 
 #[derive(Copy, Clone)]
 pub(super) struct View {
@@ -316,6 +317,9 @@ unsafe fn edge(dc: HDC, r: Rect, n: i32, color: u32) {
 }
 
 unsafe fn text(dc: HDC, r: Rect, content: &str, font: &Font, color: u32) {
+    aligned_text(dc, r, content, font, color, DT_LEFT);
+}
+unsafe fn aligned_text(dc: HDC, r: Rect, content: &str, font: &Font, color: u32, align: u32) {
     let wide: Vec<u16> = content.encode_utf16().collect();
     let old = SelectObject(dc, font.0);
     SetBkMode(dc, TRANSPARENT as i32);
@@ -326,7 +330,7 @@ unsafe fn text(dc: HDC, r: Rect, content: &str, font: &Font, color: u32) {
         wide.as_ptr(),
         wide.len() as i32,
         &mut box_,
-        DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+        align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
     );
     if !old.is_null() {
         SelectObject(dc, old);
@@ -532,13 +536,12 @@ impl Canvas {
         fill(dc, r, WHITE);
         edge(dc, r, 1, CHARCOAL);
         slashes(dc, v.box_at(r, 15, 14, 20, 16), v);
-        let compact = r.w < v.px(if v.color { 530 } else { 690 });
         let intro = if v.color {
             "Pick a color"
         } else {
-            "Drag or click to capture"
+            "Click or drag"
         };
-        let divider = if v.color { 143 } else { 207 };
+        let divider = 142;
         text(
             dc,
             v.box_at(r, 48, 0, divider - 54, 44),
@@ -547,25 +550,56 @@ impl Canvas {
             CHARCOAL,
         );
         fill(dc, v.box_at(r, divider, 12, 1, 20), RULE);
-        let help = if compact && !v.color {
-            "Tab  Region   Esc  Cancel"
-        } else if compact {
-            "Enter  Select     Esc  Cancel"
+        // Specify the key width and label width separately. Keep complete
+        // shortcut pairs on smaller displays and never truncate Escape.
+        let shortcuts: &[(&str, i32, &str, i32)] = if v.color && r.w < v.px(542) {
+            &[("Enter", 44, "Select", 39), ("Esc", 32, "Cancel", 44)]
         } else if v.color {
-            "Arrows  Nudge      Wheel  Zoom      H  Format      Esc  Cancel"
-        } else if v.cursor {
-            "Tab  Region    Shift  Window    Ctrl  Display    M  Cursor on    H  Hide    Esc  Cancel"
+            &[
+                ("Arrows", 55, "Nudge", 42),
+                ("Wheel", 49, "Zoom", 37),
+                ("H", 22, "Format", 45),
+                ("Esc", 32, "Cancel", 44),
+            ]
+        } else if r.w < v.px(540) {
+            &[("Tab", 32, "Region", 45), ("Esc", 32, "Cancel", 44)]
+        } else if r.w < v.px(710) {
+            &[
+                ("Tab", 32, "Region", 45),
+                ("Shift", 39, "Window", 52),
+                ("Ctrl", 34, "Display", 45),
+                ("Esc", 32, "Cancel", 44),
+            ]
         } else {
-            "Tab  Region    Shift  Window    Ctrl  Display    M  Cursor off    H  Hide    Esc  Cancel"
+            &[
+                ("Tab", 32, "Region", 45),
+                ("Shift", 39, "Window", 52),
+                ("Ctrl", 34, "Display", 45),
+                (
+                    "M",
+                    23,
+                    if v.cursor { "Cursor on" } else { "Cursor off" },
+                    63,
+                ),
+                ("H", 22, "Hide", 30),
+                ("Esc", 32, "Cancel", 44),
+            ]
         };
-        let x = r.x + v.px(divider + 14);
-        text(
-            dc,
-            Rect::new(x, r.y, r.right() - x - v.px(8), r.h),
-            help,
-            &self.fonts.body,
-            SECONDARY,
-        );
+        let mut x = divider + 12;
+        for &(key, kw, label, lw) in shortcuts {
+            let cap = v.box_at(r, x, 10, kw, 24);
+            fill(dc, cap, KEY_BG);
+            edge(dc, cap, v.px(1), RULE);
+            aligned_text(dc, cap, key, &self.fonts.strong, CHARCOAL, DT_CENTER);
+            text(
+                dc,
+                v.box_at(r, x + kw + 5, 0, lw + 3, 44),
+                label,
+                &self.fonts.body,
+                SECONDARY,
+            );
+            x += kw + lw + 15;
+        }
     }
 
     unsafe fn paint_lens(&self, dc: HDC, v: View) {
@@ -641,25 +675,112 @@ impl Canvas {
             let description = if v.scroll_hot() {
                 "Capture scrolling area".to_string()
             } else if let Some((index, count)) = v.position {
-                format!("{}    {index}/{count}    {}×", v.mode, v.zoom)
+                format!("{}    {index} of {count}", v.mode)
             } else {
-                format!("{}   /   {}×", v.mode, v.zoom)
+                v.mode.to_string()
             };
             text(
                 dc,
-                v.box_at(r, 10, 135, 165, 23),
+                v.box_at(r, 10, 135, 154, 23),
                 &description,
                 &self.fonts.body,
                 SECONDARY,
             );
         }
-        slashes(dc, v.box_at(r, 183, 140, 20, 13), v);
+        let scale = v.box_at(r, 170, 135, 38, 23);
+        fill(dc, scale, KEY_BG);
+        aligned_text(
+            dc,
+            scale,
+            &format!("{}×", v.zoom),
+            &self.fonts.strong,
+            CHARCOAL,
+            DT_CENTER,
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Only render synthetic memory surfaces. Never freeze the desktop here.
+    #[test]
+    fn review_overlay_at_two_display_scales() {
+        for dpi in [96, 144] {
+            let u = |x: i32| x * dpi / 96;
+            let screen = Rect::new(0, 0, u(900), u(490));
+            let mut canvas = Canvas {
+                frozen: Surface::new(screen.w, screen.h).unwrap(),
+                scratch: Surface::new(screen.w, screen.h).unwrap(),
+                tint: Surface::new(1, 1).unwrap(),
+                fonts: Fonts::new(dpi),
+            };
+            let v = View {
+                screen,
+                display: screen,
+                selected: Rect::new(u(172), u(89), u(530), u(315)),
+                point: POINT {
+                    x: u(615),
+                    y: u(220),
+                },
+                dpi,
+                zoom: 9,
+                cursor: false,
+                color: false,
+                rgb: false,
+                help: true,
+                dragging: false,
+                scrollable: true,
+                mode: "PANE",
+                position: Some((2, 4)),
+            };
+            unsafe {
+                let dc = canvas.frozen.dc;
+                fill(canvas.tint.dc, Rect::new(0, 0, 1, 1), CHARCOAL);
+                fill(dc, screen, KEY_BG);
+                fill(dc, v.selected, WHITE);
+                let bx = |x, y, w, h| v.box_at(v.selected, x, y, w, h);
+                let title = Font::new(dpi, 22, 650, false);
+                text(dc, bx(28, 20, 300, 36), "Weekly activity", &title, CHARCOAL);
+                text(
+                    dc,
+                    bx(28, 58, 400, 24),
+                    "Screen captures    /    Last 14 days",
+                    &canvas.fonts.body,
+                    SECONDARY,
+                );
+                for i in 0..5 {
+                    fill(dc, bx(28, 103 + i * 44, 473, 1), RULE);
+                }
+                for i in 0..14 {
+                    let height = 38 + (57 * i + 32) % 128;
+                    fill(
+                        dc,
+                        bx(34 + 33 * i, 279 - height, 22, height),
+                        if i == 12 { 0x00905A22 } else { 0x00DCAB7A },
+                    );
+                }
+                GdiFlush();
+                let frozen = canvas.frozen.frame(screen, screen).unwrap().bgra;
+                canvas.composite(screen, v, None);
+                GdiFlush();
+                assert!(canvas.frozen.frame(screen, screen).unwrap().bgra == frozen);
+                let frame = canvas.scratch.frame(screen, screen).unwrap();
+                assert!(frame.bgra != frozen);
+                if std::env::var("SILICON_REVIEW_OVERLAY").as_deref() == Ok("1")
+                    && std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted")
+                {
+                    std::fs::create_dir_all("build/ui-review").unwrap();
+                    std::fs::write(
+                        format!("build/ui-review/Selection-{}.png", dpi * 100 / 96),
+                        crate::output::encode(&frame, "png").unwrap(),
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
 
     #[test]
     fn annotations_and_dimming_never_touch_frozen_pixels() {

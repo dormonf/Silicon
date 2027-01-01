@@ -107,11 +107,21 @@ function Resize-Studio([int]$width,[int]$height) {
     if (![DesignWindow]::GetClientRect($window,[ref]$client) -or ![DesignWindow]::GetWindowRect($window,[ref]$outer)) {throw 'No window bounds'}
     $w = $width + $outer.Right - $outer.Left - $client.Right
     $h = $height + $outer.Bottom - $outer.Top - $client.Bottom
-    if (![DesignWindow]::MoveWindow($window,12,8,$w,$h,$true)) {throw 'Resize failed'}
-    Start-Sleep -Milliseconds 900
-    if (![DesignWindow]::GetClientRect($window,[ref]$client) -or $client.Right -ne $width -or $client.Bottom -ne $height) {
-        throw "Unexpected client size $($client.Right) x $($client.Bottom)"
+    # The first HWND size can precede Windows finishing its non-client metrics.
+    # Measure the settled result and correct the request, never resample a PNG.
+    for ($attempt=0; $attempt -lt 4; $attempt++) {
+        if ($client.Right -ne $width -or $client.Bottom -ne $height) {
+            if (![DesignWindow]::MoveWindow($window,12,8,$w,$h,$true)) {throw 'Resize failed'}
+        }
+        Start-Sleep -Milliseconds 900
+        Assert-Studio
+        if (![DesignWindow]::GetClientRect($window,[ref]$client)) {throw 'Missing resized client'}
+        if ($client.Right -eq $width -and $client.Bottom -eq $height) {return}
+        Write-Host "Correcting $variation $mode client $($client.Right) x $($client.Bottom) to $width x $height"
+        $w += $width - $client.Right
+        $h += $height - $client.Bottom
     }
+    throw "Unexpected client size $($client.Right) x $($client.Bottom)"
 }
 function Save-Client([string]$name) {
     Assert-Studio
@@ -180,6 +190,7 @@ function Test-Undo {
     Write-Host "PASS $variation editor focus, numbered step and undo ($changes pixels restored)"
 }
 
+$failures = @()
 foreach ($variation in 'Before','After') {
     $bin = "$root\$variation"
     $homeDir = "$bin\Demo"
@@ -210,7 +221,7 @@ foreach ($variation in 'Before','After') {
             $profile = [xml](Get-Content -LiteralPath $settings -Raw)
             if ($profile.Preferences.Folder -ne $images) {throw 'Unexpected capture library'}
             [void][DesignWindow]::SetForegroundWindow($window)
-            Start-Sleep -Milliseconds 1100
+            Start-Sleep -Milliseconds 2500
             switch ($mode) {
                 workspace {
                     Resize-Studio 670 480
@@ -233,6 +244,9 @@ foreach ($variation in 'Before','After') {
                     Save-Client 'Compact'
                 }
             }
+        } catch {
+            $failures += "$variation $mode at $($_.InvocationInfo.ScriptLineNumber) - $($_.Exception.Message)"
+            Write-Warning $failures[-1]
         } finally {
             if (!$studio.HasExited) {
                 [void]$studio.CloseMainWindow()
@@ -247,3 +261,4 @@ foreach ($variation in 'Before','After') {
         }
     }
 }
+if ($failures.Count) { throw ($failures -join [Environment]::NewLine) }

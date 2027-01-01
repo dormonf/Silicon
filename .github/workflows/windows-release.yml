@@ -54,6 +54,8 @@ jobs:
             target/release
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Test release build and import mappings on synthetic profiles
+        env:
+          SILICON_REVIEW_OVERLAY: ${{ startsWith(github.ref, 'refs/heads/design/') && '1' || '0' }}
         run: cargo test --locked --release --features distribution -- --test-threads=1
       - name: Verify Windows HTTPS release download
         run: cargo test --locked --release --features distribution --bin Silicon real_github_release_redirect -- --ignored
