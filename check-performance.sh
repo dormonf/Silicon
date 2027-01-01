@@ -33,8 +33,13 @@ fi
 settled=$((SECONDS + 60))
 failed=0
 "$work/browse" "$work/photos" >> "$work/browse.txt" || failed=1
-if "$work/overlay" > "$work/overlay-ms.txt"; then
+drawn=0
+"$work/overlay" > "$work/overlay-ms.txt" || drawn=$?
+if [[ $drawn == 0 ]]; then
     "$work/health" latency "$work/overlay-ms.txt" > "$work/overlay.txt" 2>&1 || failed=1
+elif [[ $drawn == 3 ]]; then
+    echo "UNMEASURED: the display is locked or asleep. Unlock it and run the check again." > "$work/overlay.txt"
+    failed=1
 else
     echo "UNMEASURED: no display refresh was reported" > "$work/overlay.txt"
     failed=1

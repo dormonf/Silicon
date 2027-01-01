@@ -28,6 +28,11 @@ int main(void) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         if (!NSScreen.screens.count)
             return 2;
+        // A locked or sleeping display draws no frames.
+        NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
+        if (CGDisplayIsAsleep(CGMainDisplayID()) ||
+            [session[@"CGSSessionScreenIsLocked"] boolValue])
+            return 3;
         for (int i = 0; i < 31; i++) {
             @autoreleasepool {
                 QuietPicker *picker = [QuietPicker new];
