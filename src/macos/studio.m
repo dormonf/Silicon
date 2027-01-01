@@ -11,23 +11,7 @@ static NSData *output;
 static void receive(const unsigned char *bytes, size_t count) {
     output = [NSData dataWithBytes:bytes length:count];
 }
-static NSImage *thumbnail(NSURL *url) {
-    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
-    if (!src)
-        return nil;
-    NSDictionary *options = @{
-        (id)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
-        (id)kCGImageSourceThumbnailMaxPixelSize : @320
-    };
-    CGImageRef image =
-        CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)options);
-    CFRelease(src);
-    if (!image)
-        return nil;
-    NSImage *result = [[NSImage alloc] initWithCGImage:image size:NSZeroSize];
-    CGImageRelease(image);
-    return result;
-}
+#import "library.h"
 @interface Canvas : NSView
 @property NSImage *image;
 @property NSMutableData *marks;
@@ -144,29 +128,7 @@ static NSImage *thumbnail(NSURL *url) {
 @implementation Studio
 - (void)refresh {
     NSError *error = nil;
-    NSArray *contents = [NSFileManager.defaultManager
-          contentsOfDirectoryAtURL:self.folder
-        includingPropertiesForKeys:@[
-            NSURLContentModificationDateKey, NSURLIsRegularFileKey, NSURLIsSymbolicLinkKey
-        ]
-                           options:NSDirectoryEnumerationSkipsHiddenFiles
-                             error:&error];
-    NSMutableArray *files = [NSMutableArray array];
-    for (NSURL *url in contents) {
-        if (![url.pathExtension.lowercaseString isEqual:@"png"])
-            continue;
-        NSNumber *file = nil, *link = nil;
-        [url getResourceValue:&file forKey:NSURLIsRegularFileKey error:nil];
-        [url getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:nil];
-        if (file.boolValue && !link.boolValue)
-            [files addObject:url];
-    }
-    self.files = [files sortedArrayUsingComparator:^NSComparisonResult(NSURL *a, NSURL *b) {
-      NSDate *x = nil, *y = nil;
-      [a getResourceValue:&x forKey:NSURLContentModificationDateKey error:nil];
-      [b getResourceValue:&y forKey:NSURLContentModificationDateKey error:nil];
-      return [(y ?: NSDate.distantPast) compare:(x ?: NSDate.distantPast)];
-    }];
+    self.files = libraryFiles(self.folder, &error);
     self.refreshing = YES;
     [self.table reloadData];
     NSInteger row = self.current ? [self.files indexOfObject:self.current] : NSNotFound;
@@ -312,6 +274,44 @@ static NSImage *thumbnail(NSURL *url) {
     [self refresh];
     [self.table scrollRowToVisible:self.table.selectedRow];
 }
+- (void)openFile:(NSString *)name {
+    if (NSApp.activationPolicy != NSApplicationActivationPolicyProhibited) {
+        [self.window makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+    }
+    [self refresh];
+    NSInteger row =
+        [self.files indexOfObjectPassingTest:^BOOL(NSURL *url, NSUInteger index, BOOL *stop) {
+          return [url.lastPathComponent isEqual:name];
+        }];
+    if (row == NSNotFound) {
+        self.status.stringValue = @"That screenshot is no longer available.";
+        return;
+    }
+    if (![self.current isEqual:self.files[row]]) {
+        if (![self discard])
+            return;
+        [self load:self.files[row]];
+        [self.table selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+    }
+    [self.table scrollRowToVisible:row];
+}
+// Read only the private parent pipe. A NUL terminator also supports newlines in filenames.
+- (void)listenForFiles {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      char *buffer = NULL;
+      size_t capacity = 0;
+      while (getdelim(&buffer, &capacity, 0, stdin) > 0)
+          @autoreleasepool {
+              NSString *name = [NSString stringWithUTF8String:buffer];
+              if (name)
+                  dispatch_async(dispatch_get_main_queue(), ^{
+                    [self openFile:name];
+                  });
+          }
+      free(buffer);
+    });
+}
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     NSArray *args = NSProcessInfo.processInfo.arguments;
     if (args.count < 2) {
@@ -418,6 +418,11 @@ static NSImage *thumbnail(NSURL *url) {
         puts(passed ? "Studio fixture passed" : "Studio fixture failed");
         exit(passed ? 0 : 1);
     }
+    if (args.count >= 3) {
+        [self openFile:args[2]];
+        if (args.count >= 4 && [args[3] isEqual:@"--listen"])
+            [self listenForFiles];
+    }
     [self.window center];
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
@@ -466,6 +471,10 @@ static NSImage *thumbnail(NSURL *url) {
                           .firstObject;
     [board releaseGlobally];
     if (!written || ![received isEqual:self.current])
+        return NO;
+    [self openFile:original.lastPathComponent];
+    if (![self.current isEqual:original] ||
+        self.table.selectedRow != [self.files indexOfObject:original])
         return NO;
     NSBitmapImageRep *edited =
         [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfURL:drag]];

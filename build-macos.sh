@@ -6,7 +6,12 @@ cargo build --release --locked
 dir="${CARGO_TARGET_DIR:-target}/release"
 app="$dir/Silicon.app"
 mkdir -p "$app/Contents/MacOS"
-cp "$dir/Silicon" "$dir/SiliconStudio" "$app/Contents/MacOS/"
+# Replace by rename so an open editor can finish using its original executable.
+for binary in Silicon SiliconStudio; do
+    destination="$app/Contents/MacOS/$binary"
+    cp "$dir/$binary" "$destination.new"
+    mv -f "$destination.new" "$destination"
+done
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>

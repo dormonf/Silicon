@@ -1,3 +1,4 @@
+#import "recent.h"
 #import "retention.h"
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
@@ -12,7 +13,8 @@ static void message(NSString *text) {
     [NSApp activateIgnoringOtherApps:YES];
     [a runModal];
 }
-@interface SiliconMenu : NSObject <NSApplicationDelegate> {
+@interface SiliconMenu : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTableViewDataSource,
+                                   NSTableViewDelegate> {
     EventHotKeyRef bindings[3];
 }
 @property NSStatusItem *item;
@@ -22,6 +24,15 @@ static void message(NSString *text) {
 @property NSTimer *cleanupTimer;
 @property NSTextField *customDays;
 @property NSTask *studio;
+@property NSPanel *panel;
+@property(weak) NSView *strip;
+@property id outside, local;
+@property NSWindow *library;
+@property NSTableView *table;
+@property NSUInteger historyRequest;
+@property NSArray<NSURL *> *files;
+@property dispatch_source_t watcher;
+@property NSPipe *commands;
 - (void)capture:(NSInteger)mode;
 @end
 static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *context) {
@@ -34,11 +45,6 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     return noErr;
 }
 @implementation SiliconMenu
-- (NSMenuItem *)add:(NSString *)name action:(SEL)action {
-    NSMenuItem *i = [self.item.menu addItemWithTitle:name action:action keyEquivalent:@""];
-    i.target = self;
-    return i;
-}
 - (void)bind {
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
     NSArray *letters = [prefs arrayForKey:@"CaptureKeys"] ?: @[ @"S", @"W", @"G" ];
@@ -51,15 +57,13 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     for (int i = 0; i < 3; i++) {
         NSString *letter = letters[i];
         NSUInteger index = [keys rangeOfString:letter].location;
-        NSMenuItem *item = self.item.menu.itemArray[i];
-        item.title = self.actions[i];
+
         if (index >= keys.length ||
             RegisterEventHotKey(codes[index], cmdKey | optionKey, (EventHotKeyID){'Sili', i},
                                 GetApplicationEventTarget(), 0, &bindings[i]) != noErr) {
             [errors addObject:letter];
             continue;
         }
-        item.title = [NSString stringWithFormat:@"%@      ⌥⌘%@", self.actions[i], letter];
     }
     if (errors.count)
         message([NSString
@@ -123,31 +127,22 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     self.item.button.image = icon;
     [self.item.button setAccessibilityLabel:@"Silicon"];
     self.item.button.toolTip = @"Silicon";
-    self.item.menu = [NSMenu new];
+    self.item.button.target = self;
+    self.item.button.action = @selector(togglePanel:);
     self.actions = @[ @"Capture Region", @"Capture Window", @"Capture Main Display" ];
-    for (int i = 0; i < 3; i++)
-        [self add:self.actions[i] action:@selector(start:)].tag = i;
-    [self.item.menu addItem:NSMenuItem.separatorItem];
-    [self add:@"History & Studio…" action:@selector(history:)];
-    [self add:@"Choose Folder…" action:@selector(choose:)];
-    [self add:@"Automatic Cleanup…" action:@selector(cleanupSettings:)];
-    [self add:@"Screen Recording Access…" action:@selector(permission:)];
-    [self add:@"Shortcuts…" action:@selector(shortcuts:)];
-    [self.item.menu addItem:NSMenuItem.separatorItem];
-    [self add:@"Quit Silicon" action:@selector(quit:)];
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--idle-check"]) {
-        self.item.menu.autoenablesItems = NO;
-        for (NSMenuItem *i in self.item.menu.itemArray)
-            i.enabled = NO;
+        self.item.button.enabled = NO;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 130 * NSEC_PER_SEC),
                        dispatch_get_main_queue(), ^{
                          [NSApp terminate:nil];
                        });
         return;
     }
-    // A saved path, including the default, doubles as the onboarding flag.
-    if (![[self preferences] stringForKey:@"CaptureFolder"])
+
+    if (![self.preferences boolForKey:@"CompletedGuideV1"]) {
         [self welcome];
+        [self.preferences setBool:YES forKey:@"CompletedGuideV1"];
+    }
     [self scheduleCleanup];
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--request-screen-access"] &&
         !CGPreflightScreenCaptureAccess()) {
@@ -190,9 +185,10 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
 - (void)cleanupSettings:(id)sender {
     NSAlert *alert = [NSAlert new];
     alert.messageText = @"Automatic cleanup";
-    alert.informativeText = @"Move expired Silicon captures in the current folder to Trash on "
-                            @"saving this setting, at launch and daily. Pinned captures, edited copies and "
-                            @"unmarked files stay. Cleanup waits while Studio is open.";
+    alert.informativeText =
+        @"Move expired Silicon captures in the current folder to Trash on "
+        @"saving this setting, at launch and daily. Pinned captures, edited copies and "
+        @"unmarked files stay. Cleanup waits while Studio is open.";
     NSView *row = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 315, 34)];
     NSPopUpButton *choices = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 2, 165, 28)
                                                         pullsDown:NO];
@@ -295,13 +291,52 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
 - (void)quit:(id)sender {
     [NSApp terminate:nil];
 }
-- (void)welcome {
+- (NSAlert *)guide {
+    NSArray *letters = [self.preferences arrayForKey:@"CaptureKeys"] ?: @[ @"S", @"W", @"G" ];
     NSAlert *alert = [NSAlert new];
-    alert.messageText = @"Where should Silicon save your screenshots?";
-    alert.informativeText = @"Studio shows the PNGs in this folder. You can change it anytime "
-                            @"from the camera icon in the menu bar.";
-    [alert addButtonWithTitle:@"Use Pictures/Silicon"];
+    alert.icon = [NSImage imageWithSystemSymbolName:@"camera.viewfinder"
+                           accessibilityDescription:@"Silicon"];
+    alert.messageText = @"Welcome to Silicon";
+    alert.informativeText =
+        @"Look for the camera in your menu bar. Here’s how to get your first screenshot.";
+    NSView *guide = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 365, 296)];
+    NSArray *icons = @[ @"viewfinder", @"doc.on.clipboard", @"cursorarrow.motionlines", @"folder" ];
+    NSArray *titles =
+        @[ @"Capture a region", @"Paste or drag", @"Edit in Studio", @"Save screenshots in" ];
+    NSArray *lines = @[
+        [NSString stringWithFormat:@"Press ⌥⌘%@ and drag. Use ⌥⌘%@ for a window or ⌥⌘%@ for the "
+                                   @"main display. Allow screen recording if asked.",
+                                   letters[0], letters[1], letters[2]],
+        @"Press ⌘V to paste. For file uploads, click the camera and drag one of your last three shots.",
+        @"Double-click a recent shot to annotate it. Open History for older shots. Save Copy keeps the original.",
+        self.folder.stringByAbbreviatingWithTildeInPath
+    ];
+    for (int i = 0; i < 4; i++) {
+        CGFloat y = 273 - i * 79;
+        NSImageView *icon =
+            [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:icons[i]
+                                                      accessibilityDescription:nil]];
+        icon.contentTintColor = NSColor.systemOrangeColor;
+        icon.frame = NSMakeRect(0, y - 2, 24, 24);
+        [guide addSubview:icon];
+        caption(guide, titles[i], NSMakeRect(34, y, 326, 20), 14, YES);
+        NSTextField *line = caption(guide, lines[i], NSMakeRect(34, y - 53, 326, 52), 13, NO);
+        if (i < 3) {
+            line.lineBreakMode = NSLineBreakByWordWrapping;
+            line.cell.wraps = YES;
+            line.usesSingleLineMode = NO;
+        } else {
+            line.frame = NSMakeRect(34, y - 22, 326, 20);
+            line.toolTip = self.folder;
+        }
+    }
+    alert.accessoryView = guide;
+    [alert addButtonWithTitle:@"Use This Folder"];
     [alert addButtonWithTitle:@"Choose Folder…"];
+    return alert;
+}
+- (void)welcome {
+    NSAlert *alert = [self guide];
     [NSApp activateIgnoringOtherApps:YES];
     while (YES) {
         NSString *path =
@@ -350,19 +385,382 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     }
     return YES;
 }
+- (void)dismissPanel {
+    if (self.outside)
+        [NSEvent removeMonitor:self.outside];
+    if (self.local)
+        [NSEvent removeMonitor:self.local];
+    self.local = nil;
+    self.outside = nil;
+    [self.panel orderOut:nil];
+    self.panel = nil;
+    [self watchLibrary];
+}
+- (void)presentPanel {
+    [self.panel orderFrontRegardless];
+}
+- (void)presentLibrary {
+    [NSApp activateIgnoringOtherApps:YES];
+    [self.library makeKeyAndOrderFront:nil];
+}
+- (void)togglePanel:(id)sender {
+    if (self.panel) {
+        [self dismissPanel];
+        return;
+    }
+    if (NSApp.modalWindow)
+        return;
+    NSStatusBarButton *button = self.item.button;
+    NSRect anchor = [button.window convertRectToScreen:[button convertRect:button.bounds
+                                                                    toView:nil]];
+    NSRect frame = button.window.screen.visibleFrame;
+    CGFloat x = MAX(NSMinX(frame) + 5, MIN(NSMaxX(frame) - 345, NSMidX(anchor) - 170));
+    NSPanel *panel = [[NSPanel alloc]
+        initWithContentRect:NSMakeRect(x, NSMinY(anchor) - 319, 340, 316)
+                  styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                    backing:NSBackingStoreBuffered
+                      defer:NO];
+    panel.level = NSPopUpMenuWindowLevel;
+    panel.hidesOnDeactivate = NO;
+    panel.opaque = NO;
+    panel.backgroundColor = NSColor.clearColor;
+    panel.hasShadow = YES;
+    panel.collectionBehavior =
+        NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    self.panel = panel;
+    NSVisualEffectView *v = [[NSVisualEffectView alloc] initWithFrame:panel.contentView.bounds];
+    v.material = NSVisualEffectMaterialMenu;
+    v.state = NSVisualEffectStateActive;
+    v.wantsLayer = YES;
+    v.layer.cornerRadius = 16;
+    v.layer.masksToBounds = YES;
+    panel.contentView = v;
+    NSArray *symbols = @[ @"viewfinder", @"macwindow", @"display" ];
+    NSArray *letters = [self.preferences arrayForKey:@"CaptureKeys"] ?: @[ @"S", @"W", @"G" ];
+    for (int i = 0; i < 3; i++) {
+        CGFloat y = 274 - i * 32;
+        NSButton *capture = rowButton(v, self.actions[i], symbols[i], NSMakeRect(17, y, 306, 30),
+                                      self, @selector(start:));
+        capture.tag = i;
+        if (bindings[i]) {
+            NSString *shortcut = [@"⌥⌘" stringByAppendingString:letters[i]];
+
+            NSTextField *hint = caption(v, shortcut, NSMakeRect(256, y + 5, 65, 19), 13, NO);
+            hint.alignment = NSTextAlignmentRight;
+        }
+    }
+    for (NSNumber *y in @[ @205, @80 ]) {
+        NSBox *line = [[NSBox alloc] initWithFrame:NSMakeRect(16, y.doubleValue, 308, 1)];
+        line.boxType = NSBoxSeparator;
+        [v addSubview:line];
+    }
+    caption(v, @"Recent", NSMakeRect(16, 177, 80, 20), 13, YES);
+    caption(v, @"Drag to share · Double-click to edit", NSMakeRect(97, 178, 227, 18), 12, NO)
+        .alignment = NSTextAlignmentRight;
+    rowButton(v, @"History", @"clock", NSMakeRect(17, 43, 304, 31), self, @selector(history:));
+    rowButton(v, @"Settings", @"gearshape", NSMakeRect(17, 10, 178, 31), self,
+              @selector(settings:));
+    NSButton *quit =
+        actionButton(v, @"Quit Silicon", NSMakeRect(222, 11, 101, 27), self, @selector(quit:));
+    quit.bordered = NO;
+    quit.contentTintColor = NSColor.secondaryLabelColor;
+    __weak SiliconMenu *weak = self;
+    NSEventMask clicks = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown;
+    self.outside = [NSEvent addGlobalMonitorForEventsMatchingMask:clicks
+                                                          handler:^(NSEvent *event) {
+                                                            if (!weak.busy)
+                                                                [weak dismissPanel];
+                                                          }];
+    self.local = [NSEvent
+        addLocalMonitorForEventsMatchingMask:clicks | NSEventMaskKeyDown
+                                     handler:^NSEvent *(NSEvent *event) {
+                                       if (event.type == NSEventTypeKeyDown) {
+                                           if (event.keyCode == kVK_Escape) {
+                                               [weak dismissPanel];
+                                               return nil;
+                                           }
+                                       } else if (event.window != weak.panel &&
+                                                  event.window != weak.item.button.window &&
+                                                  !weak.busy)
+                                           [weak dismissPanel];
+                                       return event;
+                                     }];
+    [self presentPanel];
+    [self watchLibrary];
+    [self loadRecents];
+}
+- (void)loadRecents {
+    NSView *parent = self.panel.contentView;
+    if (!parent)
+        return;
+    for (RecentTile *tile in self.strip.subviews)
+        if ([tile isKindOfClass:RecentTile.class] && tile.dragging)
+            return;
+    [self.strip removeFromSuperview];
+    NSView *strip = [[NSView alloc] initWithFrame:NSMakeRect(16, 92, 308, 80)];
+    self.strip = strip;
+    [parent addSubview:strip];
+    NSURL *folder = [NSURL fileURLWithPath:self.folder isDirectory:YES];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      NSError *error = nil;
+      NSArray *files = libraryFiles(folder, &error);
+      NSMutableArray *images = [NSMutableArray array], *urls = [NSMutableArray array];
+      for (NSURL *url in files) {
+          NSImage *image = thumbnail(url);
+          if (image) {
+              [images addObject:image];
+              [urls addObject:url];
+          }
+          if (images.count == 3)
+              break;
+      }
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (strip != self.strip || !self.panel)
+            return;
+        [self fillStrip:strip files:urls images:images error:error];
+      });
+    });
+}
+- (void)fillStrip:(NSView *)strip
+            files:(NSArray *)files
+           images:(NSArray *)images
+            error:(NSError *)error {
+    if (!files.count) {
+        caption(strip,
+                error ? @"Folder unavailable. Check Settings."
+                      : @"Your next capture will appear here.",
+                NSMakeRect(0, 30, 308, 22), 13, NO)
+            .alignment = NSTextAlignmentCenter;
+    }
+    __weak SiliconMenu *weak = self;
+    for (NSUInteger i = 0; i < MIN(files.count, 3); i++) {
+        RecentTile *tile = [[RecentTile alloc] initWithFrame:NSMakeRect(i * 105, 1, 98, 78)];
+        tile.file = files[i];
+        tile.image = images[i];
+        tile.imageScaling = NSImageScaleProportionallyUpOrDown;
+        tile.wantsLayer = YES;
+        tile.layer.cornerRadius = 7;
+        tile.layer.masksToBounds = YES;
+        tile.layer.backgroundColor = [NSColor.labelColor colorWithAlphaComponent:0.08].CGColor;
+        tile.toolTip = tile.file.lastPathComponent;
+        tile.accessibilityLabel = tile.toolTip;
+        tile.edit = ^(NSURL *url) {
+          [weak openStudio:url];
+        };
+        tile.finishDrag = ^{
+          [weak dismissPanel];
+        };
+        [strip addSubview:tile];
+    }
+}
 - (void)history:(id)sender {
-    if (![self prepareFolder:self.folder])
+    [self showPage:NO];
+}
+- (void)settings:(id)sender {
+    [self showPage:YES];
+}
+- (void)showPage:(BOOL)settings {
+    [self dismissPanel];
+    if (!self.library) {
+        self.library = [[NSWindow alloc]
+            initWithContentRect:NSMakeRect(0, 0, 714, 474)
+                      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                NSWindowStyleMaskMiniaturizable
+                        backing:NSBackingStoreBuffered
+                          defer:NO];
+        self.library.releasedWhenClosed = NO;
+        self.library.delegate = self;
+        [self.library center];
+    }
+    self.library.title = settings ? @"Silicon — Settings" : @"Silicon — History";
+    self.table = nil;
+    self.files = nil;
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 714, 474)];
+    self.library.contentView = root;
+    NSVisualEffectView *side =
+        [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 160, 474)];
+    side.material = NSVisualEffectMaterialSidebar;
+    [root addSubview:side];
+    caption(side, @"Silicon", NSMakeRect(18, 418, 128, 30), 21, YES);
+    for (int i = 0; i < 2; i++) {
+        BOOL active = (i == settings);
+        NSButton *nav = rowButton(side, i ? @"Settings" : @"History", i ? @"gearshape" : @"clock",
+                                  NSMakeRect(18, 367 - 39 * i, 130, 34), self,
+                                  i ? @selector(settings:) : @selector(history:));
+        if (active)
+            nav.contentTintColor = NSColor.controlAccentColor;
+    }
+    caption(root, settings ? @"Settings" : @"History", NSMakeRect(186, 416, 480, 34), 23, YES);
+    if (settings) {
+        NSArray *letters = [self.preferences arrayForKey:@"CaptureKeys"] ?: @[ @"S", @"W", @"G" ];
+        NSInteger days = [self.preferences integerForKey:@"KeepDays"];
+        NSArray *titles = @[
+            @"Screenshot folder", @"Capture shortcuts", @"Automatic cleanup", @"Screen recording",
+            @"Getting started"
+        ];
+        NSArray *details = @[
+            self.folder.stringByAbbreviatingWithTildeInPath,
+            [@"⌥⌘" stringByAppendingString:[letters componentsJoinedByString:@"   ⌥⌘"]],
+            days ? [NSString stringWithFormat:@"Move to Trash after %ld days", (long)days]
+                 : @"Keep forever",
+            CGPreflightScreenCaptureAccess() ? @"Allowed" : @"Access required to capture",
+            @"Learn how to capture, edit and share"
+        ];
+        NSArray *buttons =
+            @[ @"Choose Folder…", @"Shortcuts…", @"Cleanup…", @"Check Access…", @"Show Guide" ];
+        for (int i = 0; i < 5; i++) {
+            CGFloat y = 349 - i * 76;
+            caption(root, titles[i], NSMakeRect(188, y + 17, 330, 22), 15, YES);
+            caption(root, details[i], NSMakeRect(188, y - 6, 330, 21), 13, NO).toolTip = details[i];
+            actionButton(root, buttons[i], NSMakeRect(534, y, 156, 32), self, @selector(setting:))
+                .tag = i;
+        }
+    } else {
+        caption(root, @"Double-click to edit in Studio or drag a file to another app.",
+                NSMakeRect(188, 390, 502, 22), 13, NO);
+        NSTableView *table = [NSTableView new];
+        self.table = table;
+        table.headerView = nil;
+        table.rowHeight = 92;
+        table.dataSource = self;
+        table.delegate = self;
+        table.target = self;
+        table.doubleAction = @selector(editRow:);
+        NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"Capture"];
+        col.width = 478;
+        [table addTableColumn:col];
+        [table setDraggingSourceOperationMask:NSDragOperationCopy forLocal:NO];
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(186, 22, 504, 356)];
+        scroll.documentView = table;
+        scroll.hasVerticalScroller = YES;
+        [root addSubview:scroll];
+        [self reloadHistory];
+    }
+    [self watchLibrary];
+    [self presentLibrary];
+}
+- (void)windowWillClose:(NSNotification *)notification {
+    if (notification.object == self.library) {
+        self.table = nil;
+        self.files = nil;
+        self.library = nil;
+        [self watchLibrary];
+    }
+}
+- (void)setting:(NSButton *)sender {
+    switch (sender.tag) {
+    case 0:
+        [self choose:sender];
+        break;
+    case 1:
+        [self shortcuts:sender];
+        break;
+    case 2:
+        [self cleanupSettings:sender];
+        break;
+    case 3:
+        [self permission:sender];
         return;
+    case 4:
+        [self welcome];
+        break;
+    }
+    [self showPage:YES];
+}
+- (void)reloadHistory {
+    NSTableView *table = self.table;
+    if (!table)
+        return;
+    NSUInteger request = ++self.historyRequest;
+    NSURL *folder = [NSURL fileURLWithPath:self.folder isDirectory:YES];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      NSError *error = nil;
+      NSArray *files = libraryFiles(folder, &error);
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (table != self.table || request != self.historyRequest)
+            return;
+        self.files = files;
+        [table reloadData];
+        self.library.title = error         ? @"Silicon — Folder unavailable"
+                             : files.count ? @"Silicon — History"
+                                           : @"Silicon — No screenshots yet";
+      });
+    });
+}
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table {
+    return self.files.count;
+}
+- (NSView *)tableView:(NSTableView *)table
+    viewForTableColumn:(NSTableColumn *)column
+                   row:(NSInteger)row {
+    NSURL *url = self.files[row];
+    NSView *cell = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 478, 92)];
+    NSImageView *image = [[NSImageView alloc] initWithFrame:NSMakeRect(6, 5, 126, 82)];
+    image.image = thumbnail(url);
+    [cell addSubview:image];
+    caption(cell, url.lastPathComponent, NSMakeRect(150, 47, 310, 22), 14, YES);
+    NSDate *date = nil;
+    [url getResourceValue:&date forKey:NSURLContentModificationDateKey error:nil];
+    if (date)
+        caption(cell,
+                [NSDateFormatter localizedStringFromDate:date
+                                               dateStyle:NSDateFormatterMediumStyle
+                                               timeStyle:NSDateFormatterShortStyle],
+                NSMakeRect(150, 23, 310, 20), 13, NO);
+    return cell;
+}
+- (id<NSPasteboardWriting>)tableView:(NSTableView *)table pasteboardWriterForRow:(NSInteger)row {
+    return self.files[row];
+}
+- (void)editRow:(NSTableView *)table {
+    if (table.clickedRow >= 0 && table.clickedRow < self.files.count)
+        [self openStudio:self.files[table.clickedRow]];
+}
+
+- (void)watchLibrary {
+    if (self.watcher) {
+        dispatch_source_cancel(self.watcher);
+        self.watcher = nil;
+    }
+    if (!self.table && !self.panel)
+        return;
+    int fd = open(self.folder.fileSystemRepresentation, O_EVTONLY);
+    if (fd < 0)
+        return;
+    self.watcher =
+        dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, fd,
+                               DISPATCH_VNODE_WRITE | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_DELETE,
+                               dispatch_get_main_queue());
+    __weak SiliconMenu *weak = self;
+    dispatch_source_set_event_handler(self.watcher, ^{
+      [weak reloadHistory];
+      if (!weak.busy)
+          [weak loadRecents];
+    });
+    dispatch_source_set_cancel_handler(self.watcher, ^{
+      close(fd);
+    });
+    dispatch_resume(self.watcher);
+}
+- (void)openStudio:(NSURL *)url {
+    [self dismissPanel];
+    if (![NSFileManager.defaultManager isReadableFileAtPath:url.path]) {
+        message(@"This screenshot is no longer available.");
+        return;
+    }
     if (self.studio.running && [self.studio.arguments.firstObject isEqual:self.folder]) {
-        [[NSRunningApplication
-            runningApplicationWithProcessIdentifier:self.studio.processIdentifier]
-            activateWithOptions:0];
-        return;
+        NSMutableData *data =
+            [[url.lastPathComponent dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+        [data increaseLengthBy:1];
+        if ([self.commands.fileHandleForWriting writeData:data error:nil])
+            return;
     }
     NSTask *task = [NSTask new];
     task.executableURL = [[[NSBundle.mainBundle executableURL] URLByDeletingLastPathComponent]
         URLByAppendingPathComponent:@"SiliconStudio"];
-    task.arguments = @[ self.folder ];
+    task.arguments = @[ self.folder, url.lastPathComponent, @"--listen" ];
+    NSPipe *pipe = [NSPipe pipe];
+    task.standardInput = pipe;
     NSError *error = nil;
     __weak SiliconMenu *weakSelf = self;
     task.terminationHandler = ^(NSTask *finished) {
@@ -372,14 +770,17 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     };
     if (![task launchAndReturnError:&error])
         message(error.localizedDescription);
-    else
+    else {
         self.studio = task;
+        self.commands = pipe;
+    }
 }
-- (void)start:(NSMenuItem *)item {
+- (void)start:(NSButton *)item {
+    [self dismissPanel];
     [self capture:item.tag];
 }
 - (void)capture:(NSInteger)mode {
-    if (self.busy)
+    if (self.busy || NSApp.modalWindow)
         return;
     self.busy = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -413,6 +814,8 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         NSData *png = result == 1 ? [NSData dataWithContentsOfFile:path] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
           self.busy = NO;
+          if (self.panel)
+              [self loadRecents];
           if (png) {
               NSPasteboard *pb = NSPasteboard.generalPasteboard;
               [pb clearContents];

@@ -7,6 +7,8 @@ fn main() {
         let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
         let target = env::var("TARGET").unwrap();
         println!("cargo:rerun-if-changed=src/macos/retention.h");
+        println!("cargo:rerun-if-changed=src/macos/library.h");
+        println!("cargo:rerun-if-changed=src/macos/recent.h");
         for (binary, source) in [("Silicon", "host"), ("SiliconStudio", "studio")] {
             let file = format!("src/macos/{source}.m");
             let object = out.join(format!("{source}.o"));
