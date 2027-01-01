@@ -83,6 +83,9 @@ using System;
 using System.Runtime.InteropServices;
 public static class DesignWindow {
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref Point point);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
     private delegate bool Visitor(IntPtr h, IntPtr arg);
     [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor visit, IntPtr arg);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
@@ -191,6 +194,18 @@ function Post-Client([int]$message,[int]$key,[int]$value) {
     if (![DesignWindow]::PostMessageW($window,$message,[IntPtr]$key,[IntPtr]$value)) {throw 'Client message failed'}
 }
 function Test-Undo {
+    # Winit discards client pointer state on WM_MOUSELEAVE. Keep the VM
+    # pointer on the exact canvas location while posting the button messages.
+    Assert-Studio
+    $screenPoint = [DesignWindow+Point]::new()
+    $screenPoint.X = 410
+    $screenPoint.Y = 326
+    if (![DesignWindow]::ClientToScreen($window,[ref]$screenPoint) -or
+        [DesignWindow]::WindowFromPoint($screenPoint) -ne $window -or
+        ![DesignWindow]::SetCursorPos($screenPoint.X,$screenPoint.Y)) {
+        throw 'Editor canvas is not visible on this VM'
+    }
+    Start-Sleep -Milliseconds 300
     $original = Save-Client 'Editor'
     # Select a numbered step with N and place it beside the sample display.
     Post-Client 0x100 78 0x310001
@@ -263,7 +278,7 @@ foreach ($variation in 'Before','After') {
             [void][DesignWindow]::SetForegroundWindow($window)
             # Keep the disposable VM pointer out of the client so hover tips
             # cannot obscure the content being compared.
-            [void][DesignWindow]::SetCursorPos(2,2)
+            if ($mode -ne 'editor') { [void][DesignWindow]::SetCursorPos(2,2) }
             Start-Sleep -Milliseconds 2500
             $initial = [DesignWindow+Rect]::new()
             [void][DesignWindow]::GetClientRect($window,[ref]$initial)
