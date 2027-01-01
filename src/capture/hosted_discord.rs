@@ -221,7 +221,103 @@ unsafe fn startup_status(api: &IUIAutomation, root: HWND) -> Option<&'static str
     None
 }
 
-fn startup_snap(targets: &Targets, root: HWND, outer: Rect) -> bool {
+// In the hosted image a native dialog can obscure the updater. Never print
+// provider text (including profile paths), only known diagnostic categories.
+unsafe fn dialog_diagnostics(api: &IUIAutomation, root: HWND) -> Vec<&'static str> {
+    let Ok(node) = api.ElementFromHandle(ComWindow(root)) else {
+        return vec![];
+    };
+    let mut content = node.CurrentName().unwrap_or_default().to_string();
+    if let Ok(test) = api.CreatePropertyCondition(
+        UIA_ControlTypePropertyId,
+        &VARIANT::from(UIA_TextControlTypeId.0),
+    ) {
+        if let Ok(items) = node.FindAll(TreeScope_Descendants, &test) {
+            for i in 0..items.Length().unwrap_or(0).min(16) {
+                if let Ok(item) = items.GetElement(i) {
+                    content.push(' ');
+                    content.push_str(&item.CurrentName().unwrap_or_default().to_string());
+                }
+            }
+        }
+    }
+    let content = content.to_lowercase();
+    [
+        "javascript",
+        "uncaught exception",
+        "fatal",
+        "error",
+        "module",
+        "dll",
+        "not found",
+        "cannot find",
+        "missing",
+        "media foundation",
+        "mfplat",
+        "mf.dll",
+        "vcruntime",
+        "windows server",
+        "not supported",
+        "unsupported",
+        "version",
+        "access is denied",
+        "permission",
+        "failed",
+        "crash",
+        "administrator",
+        "network",
+        "certificate",
+        "connection",
+        "proxy",
+        "download",
+        "update",
+        "install",
+        "discord",
+        "corrupt",
+        "bad image",
+        "redistributable",
+        "firewall",
+        "log file",
+        "entry point",
+        "quit",
+        "relaunch",
+        "restart",
+        "runtime",
+        "gpu",
+        "graphics",
+        "driver",
+        "avx",
+        "sse",
+        "cpu",
+        "processor",
+        "operating system",
+        "x64",
+        "64-bit",
+        "debugger",
+        "procedure",
+        "memory",
+        "disk",
+        "blocked",
+        "0xc000",
+        "0x8007",
+        "api-ms-win",
+        "kernel32",
+        "directx",
+        "dxgi",
+        "audio",
+        "msvcp",
+        "winhttp",
+        "webview",
+        "oauth",
+        "timed out",
+        "failed to load",
+    ]
+    .into_iter()
+    .filter(|term| content.contains(*term))
+    .collect()
+}
+
+fn startup_snap(targets: &Targets, root: HWND, outer: Rect, label: &str) -> bool {
     let point = POINT {
         x: outer.x + outer.w / 2,
         y: outer.y + outer.h / 2,
@@ -261,7 +357,9 @@ fn startup_snap(targets: &Targets, root: HWND, outer: Rect) -> bool {
     assert!(outer.covers(pick.0) && pick.0.contains(point));
     assert!(outer.covers(first.0) && first.0.contains(point));
     assert!(!hover.scroll_target(whole.0));
-    println!("PASS Discord desktop startup window {outer:?} first={first:?} default={pick:?} Shift={whole:?}");
+    println!(
+        "PASS Discord desktop {label} {outer:?} first={first:?} default={pick:?} Shift={whole:?}"
+    );
     true
 }
 
@@ -365,6 +463,7 @@ fn exercise(web: bool, startup_only: bool) {
     let mut finished = false;
     let mut attempts = 0;
     let mut startup = false;
+    let mut checked_dialog = None;
     let mut evidence = UpdaterEvidence::default();
     let mut last = String::new();
     let start = Instant::now();
@@ -372,6 +471,7 @@ fn exercise(web: bool, startup_only: bool) {
         let targets = Targets::collect(screen);
         let mut windows = Vec::new();
         let mut updating = false;
+        let mut covering_dialog = None;
         let mut form = false;
         let mut visible = false;
         for &(root, outer) in &targets.windows {
@@ -414,18 +514,36 @@ fn exercise(web: bool, startup_only: bool) {
                 }
             };
             form |= !fields.is_empty();
-            let mut state = format!("pid={pid} window={outer:?} main={main} exposed={exposed} edit bounds and password flags={fields:?}");
+            let class = window_class(root);
+            let mut state = format!("pid={pid} window={outer:?} class={class} main={main} exposed={exposed} edit bounds and password flags={fields:?}");
+            if startup_only && exposed && fields.is_empty() && !main && outer.w > 440 {
+                if checked_dialog != Some(root) {
+                    let categories = unsafe { dialog_diagnostics(&api, root) };
+                    println!("Discord startup dialog class={class} categories={categories:?}");
+                    if startup_snap(&targets, root, outer, "startup dialog") {
+                        checked_dialog = Some(root);
+                    }
+                }
+                if checked_dialog == Some(root) && class == "#32770" {
+                    covering_dialog = Some((pid, outer));
+                }
+            }
             if !web
                 && fields.is_empty()
                 && (190..=440).contains(&outer.w)
                 && (210..=480).contains(&outer.h)
             {
                 if !startup {
-                    startup = startup_snap(&targets, root, outer);
+                    startup = startup_snap(&targets, root, outer, "startup window");
                 }
                 if let Some(status) = unsafe { startup_status(&api, root) } {
                     state.push_str(&format!(" startup={status}"));
-                    if exposed
+                    // EnumWindows lists the foremost dialog before its owner.
+                    // Only accept an obstruction we independently snapped in
+                    // the very same process and which covers the splash.
+                    let blocked = covering_dialog
+                        .is_some_and(|(id, rect)| id == pid && rect.contains(center));
+                    if (exposed || blocked)
                         && matches!(
                             status,
                             "update failed" | "retrying" | "checking for updates"
@@ -449,7 +567,7 @@ fn exercise(web: bool, startup_only: bool) {
                 continue;
             };
             if startup_only {
-                if !startup && !startup_snap(&targets, root, outer) {
+                if !startup && !startup_snap(&targets, root, outer, "main window") {
                     continue;
                 }
                 report_readiness(true);
@@ -546,8 +664,11 @@ fn exercise(web: bool, startup_only: bool) {
     }
     // Only the dedicated startup test may report an unavailable form. The
     // separate signed_out_fields check is strict, with no success-on-timeout.
-    println!("Discord desktop startup verified={startup} evidence={evidence:?}");
-    if startup_only && startup && evidence.unavailable() {
+    println!(
+        "Discord startup splash verified={startup} dialog verified={} evidence={evidence:?}",
+        checked_dialog.is_some()
+    );
+    if startup_only && (startup || checked_dialog.is_some()) && evidence.unavailable() {
         println!("::warning::SKIP Discord desktop form. Still in updater after {} checks. Only desktop startup snapping verified.", evidence.samples);
         report_readiness(false);
         return;
