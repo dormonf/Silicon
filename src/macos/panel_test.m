@@ -5,9 +5,30 @@ bool silicon_expired(uint64_t modified, uint64_t now, int64_t days) { abort(); }
 int silicon_capture(int mode, const char *path) { abort(); }
 @interface PanelFixture : SiliconMenu
 @property NSURL *opened;
-@property NSInteger mode;
+@property NSInteger mode, flashes, prompts;
+@property BOOL agree, failTrash;
+@property NSURL *revealed;
+@property(copy) NSString *reported;
 @end
 @implementation PanelFixture
+- (void)flash {
+    self.flashes++;
+}
+- (BOOL)confirm:(NSString *)title detail:(NSString *)detail {
+    self.prompts++;
+    return self.agree;
+}
+- (void)report:(NSString *)text {
+    self.reported = text;
+}
+- (BOOL)reveal:(NSURL *)folder {
+    self.revealed = folder;
+    return YES;
+}
+// Never touch the real Trash.
+- (BOOL)moveToTrash:(NSURL *)url {
+    return !self.failTrash && [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+}
 - (void)presentPanel {
 }
 - (void)presentLibrary {
@@ -214,7 +235,105 @@ int main(void) {
             assert([tile.file.lastPathComponent isEqual:latest[i + 1]]);
             assert([(NSURL *)tile.dragItem.item isEqual:tile.file]);
         }
+        // Command-click picks several recent shots and drags them together.
+        NSEvent *pick = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                           location:NSZeroPoint
+                                      modifierFlags:NSEventModifierFlagCommand
+                                          timestamp:0
+                                       windowNumber:0
+                                            context:nil
+                                        eventNumber:0
+                                         clickCount:1
+                                           pressure:1];
+        RecentTile *one = (RecentTile *)fresh.strip.subviews[0],
+                   *two = (RecentTile *)fresh.strip.subviews[2];
+        assert(one.dragItems.count == 1);
+        [one mouseDown:pick];
+        [two mouseDown:pick];
+        NSArray<NSDraggingItem *> *both = one.dragItems;
+        assert(both.count == 2 && [(NSURL *)both[1].item isEqual:two.file]);
+        assert(!NSEqualPoints(both[0].draggingFrame.origin, both[1].draggingFrame.origin));
+        [two mouseDown:pick];
+        assert(one.dragItems.count == 1 && !fresh.opened);
         [fresh dismissPanel];
+        // The flash belongs to a full-screen capture only.
+        [fresh confirmCapture:0];
+        assert(!fresh.flashes);
+        [fresh confirmCapture:2];
+        assert(fresh.flashes == 1);
+        // Names are readable, unique and never reuse an existing file.
+        NSURL *root = [NSURL fileURLWithPath:app.folder isDirectory:YES];
+        NSDateComponents *when = [NSDateComponents new];
+        when.year = 2027;
+        when.month = 2;
+        when.day = 9;
+        when.hour = 14;
+        when.minute = 36;
+        when.second = 8;
+        NSDate *moment = [[NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian]
+            dateFromComponents:when];
+        NSURL *named = freshFile(root, moment);
+        assert([named.lastPathComponent isEqual:@"14.36.08-09-02-2027.png"]);
+        assert([png writeToURL:named atomically:NO]);
+        assert([freshFile(root, moment).lastPathComponent
+            isEqual:@"14.36.08-09-02-2027 (2).png"]);
+        // Open the folder, and explain when it is missing.
+        [fresh openFolder:nil];
+        assert([fresh.revealed.path isEqual:root.path] && !fresh.reported);
+        NSString *kept = fresh.folder;
+        fresh.folder = [kept stringByAppendingPathComponent:@"Missing"];
+        fresh.revealed = nil;
+        [fresh openFolder:nil];
+        assert(!fresh.revealed && fresh.reported);
+        fresh.folder = kept;
+        fresh.reported = nil;
+        // Delete one row at once, several only after confirmation.
+        [fresh history:nil];
+        waitFor(^BOOL {
+          return fresh.files.count > 0;
+        });
+        NSUInteger total = fresh.files.count;
+        NSURL *doomed = fresh.files[0];
+        [fresh.table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+        fresh.table.onDelete();
+        waitFor(^BOOL {
+          return fresh.files.count == total - 1;
+        });
+        assert(!fresh.prompts && ![fm fileExistsAtPath:doomed.path]);
+        [fresh.table selectRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 3)]
+                 byExtendingSelection:NO];
+        fresh.table.onDelete();
+        assert(fresh.prompts == 1 && !fresh.cleaning && fresh.files.count == total - 1);
+        fresh.agree = YES;
+        fresh.table.onDelete();
+        waitFor(^BOOL {
+          return fresh.files.count == total - 4;
+        });
+        // Delete All: cancel, failure, then everything except pinned shots and subfolders.
+        NSURL *pinnedShot = [root URLByAppendingPathComponent:@"Pinned.png"];
+        assert([png writeToURL:pinnedShot atomically:NO]);
+        assert(markCapture(pinnedShot) && pinCapture(pinnedShot, YES));
+        fresh.agree = NO;
+        [fresh deleteAll];
+        assert(!fresh.cleaning && [fm fileExistsAtPath:named.path]);
+        fresh.agree = fresh.failTrash = YES;
+        [fresh deleteAll];
+        waitFor(^BOOL {
+          return fresh.reported != nil;
+        });
+        assert([fm fileExistsAtPath:named.path]);
+        fresh.failTrash = NO;
+        [fresh deleteAll];
+        waitFor(^BOOL {
+          return !fresh.cleaning && fresh.files.count == 1;
+        });
+        assert([fm fileExistsAtPath:pinnedShot.path]);
+        assert([fm fileExistsAtPath:[nested stringByAppendingPathComponent:@"nested.png"]]);
+        assert([fm fileExistsAtPath:[app.folder stringByAppendingPathComponent:@"other.gif"]]);
+        fresh.reported = nil;
+        [fresh deleteAll];
+        assert([fresh.reported containsString:@"no screenshots"]);
+        [fresh.library close];
         assert([fm removeItemAtPath:app.folder error:nil]);
         puts("Panel fixture passed");
     }
