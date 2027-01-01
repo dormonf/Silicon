@@ -24,7 +24,7 @@ impl Layout {
         {
             return result;
         }
-        let samples = (MAX_READS / (client.w as usize + client.h as usize)).min(48);
+        let samples = (MAX_READS / (client.w as usize + client.h as usize)).min(63);
         // An exceptionally wide virtual window cannot be sampled reliably
         // within the capture budget. Leave it to native controls and manual drag.
         if samples < 12 {
@@ -164,12 +164,33 @@ impl Axis {
                 if contrast(before, after) < 10 {
                     continue;
                 }
-                // A painted rule has a flat shoulder on at least one side.
-                // Natural photographs and antialiased text rarely repeat a
-                // sharp step at one exact coordinate along most of a pane.
-                if (contrast(before, line[k - 2]) <= 3 && contrast(before, line[k - 3]) <= 3)
-                    || (contrast(after, line[k + 1]) <= 3 && contrast(after, line[k + 2]) <= 3)
-                {
+                // Check both shoulders. A repeated word can expose a strong,
+                // straight edge at one end but not a second flat surface.
+                // Preserve narrow splitters by looking across the rule too.
+                let left_flat =
+                    contrast(before, line[k - 2]) <= 3 && contrast(before, line[k - 3]) <= 3;
+                let right_flat =
+                    contrast(after, line[k + 1]) <= 3 && contrast(after, line[k + 2]) <= 3;
+                if left_flat && right_flat {
+                    support[k] |= 1 << i;
+                    continue;
+                }
+                let width = max_rule as usize;
+                let narrow = (left_flat
+                    && (1..=width.min(line.len() - k - 3)).any(|d| {
+                        let back = line[k + d];
+                        contrast(line[k + d - 1], back) >= 10
+                            && contrast(back, line[k + d + 1]) <= 3
+                            && contrast(back, line[k + d + 2]) <= 3
+                    }))
+                    || (right_flat
+                        && (1..=width.min(k - 3)).any(|d| {
+                            let back = line[k - d - 1];
+                            contrast(back, line[k - d]) >= 10
+                                && contrast(back, line[k - d - 2]) <= 3
+                                && contrast(back, line[k - d - 3]) <= 3
+                        }));
+                if narrow {
                     support[k] |= 1 << i;
                 }
             }
@@ -247,7 +268,9 @@ impl Axis {
         let mut result = Divisions::default();
         let mut last = start;
         for (seam, votes) in valid {
-            if votes + n / 32 < best || seam.first - last < min {
+            // Keep a strong separator partly occluded by controls even if
+            // another unrelated edge elsewhere has unanimous support.
+            if votes + n / 12 < best || seam.first - last < min {
                 continue;
             }
             result.seams.push((seam.first, seam.last));

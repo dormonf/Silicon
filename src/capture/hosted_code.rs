@@ -205,6 +205,25 @@ fn probe(
     );
     if !ok {
         println!("Code.exe {name} UIA hits: {hits:?}");
+        if !initial_width {
+            // Only structural statistics from this synthetic editor.
+            let y0 = expected.y - outer.y;
+            let y1 = expected.bottom() - outer.y;
+            let mut edges = Vec::new();
+            for x in 1..outer.w {
+                let n = (y0..y1)
+                    .filter(|&y| {
+                        let a = surface.pixel(x - 1, y);
+                        let b = surface.pixel(x, y);
+                        (0..3).any(|k| a[k].abs_diff(b[k]) >= 10)
+                    })
+                    .count() as i32;
+                if n * 4 >= expected.h * 3 && edges.len() < 32 {
+                    edges.push((outer.x + x, n));
+                }
+            }
+            println!("Code.exe {name} sustained vertical edges (x, votes) {edges:?}");
+        }
     }
     ok
 }
