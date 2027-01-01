@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       published:
-        description: Test the live stable release from an untouched 1.1.0 installation
+        description: Test live unattended upgrades from 1.1.0 and 1.1.1
         type: boolean
         default: false
 permissions:
@@ -16,13 +16,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        baseline: ['1.1.0', '1.1.1']
         package: [msi, zip]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Observe unattended installation through the public feed
-        run: ./.github/check-published.ps1 -Package ${{ matrix.package }}
+        run: ./.github/check-published.ps1 -Package ${{ matrix.package }} -Baseline '${{ matrix.baseline }}'
   package:
     if: ${{ !inputs.published }}
     runs-on: windows-2025

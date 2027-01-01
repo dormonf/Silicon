@@ -1,14 +1,23 @@
 # Run in a fresh hosted VM per format. No recompilation, update command,
 # replacement feed, injected settings or timer manipulation in this test.
-param([Parameter(Mandatory)][ValidateSet('msi','zip')][string]$Package)
+param(
+    [Parameter(Mandatory)][ValidateSet('msi','zip')][string]$Package,
+    [Parameter(Mandatory)][ValidateSet('1.1.0','1.1.1')][string]$Baseline
+)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
     $env:GITHUB_ACTIONS -ne 'true') { throw 'Disposable Windows runners only' }
 $version = ([regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "(\d+\.\d+\.\d+)"')).Groups[1].Value
-if (!$version -or [version]$version -le [version]'1.1.0') {throw 'Expected a newer target'}
+if (!$version -or [version]$version -le [version]$Baseline) {throw 'Expected a newer target'}
 $hash = @{
-    msi = 'b62644aecdec7fa3c94b5ae96bb99315f86b655aec117ec9e87b376ca1eceb69'
-    zip = '6b678257fbba084f642d9df90497ca3e6cac3a0416b8f5dcbb421198d117fe6e'
+    '1.1.0' = @{
+        msi = 'b62644aecdec7fa3c94b5ae96bb99315f86b655aec117ec9e87b376ca1eceb69'
+        zip = '6b678257fbba084f642d9df90497ca3e6cac3a0416b8f5dcbb421198d117fe6e'
+    }
+    '1.1.1' = @{
+        msi = '40e5cb242c323708f3d137564190ed785c294f22b08496cbe9b4a6c7dd81753e'
+        zip = '5c3456e09f77ed7f62b7b0e3af5fcea592504813c30da41c7f3e081d76e3edee'
+    }
 }
 $data = Join-Path $env:LOCALAPPDATA 'Silicon'
 $installed = Join-Path $env:LOCALAPPDATA 'Silicon Capture'
@@ -22,11 +31,11 @@ foreach ($path in $installed,$dir,$data,$link,$captures,$reg) {
 $base = 'https://github.com/dormonf/Silicon/releases/download'
 $asset = "Silicon-Windows-x64.$Package"
 $prior = Join-Path $env:RUNNER_TEMP "baseline.$Package"
-curl.exe -fsSL --proto '=https' --max-time 90 --retry 2 -o $prior "$base/v1.1.0/$asset"
-if ($LASTEXITCODE -or (Get-FileHash $prior).Hash -ne $hash[$Package]) {throw 'Wrong baseline package'}
+curl.exe -fsSL --proto '=https' --max-time 90 --retry 2 -o $prior "$base/v$Baseline/$asset"
+if ($LASTEXITCODE -or (Get-FileHash $prior).Hash -ne $hash[$Baseline][$Package]) {throw 'Wrong baseline package'}
 if ($Package -eq 'msi') {
     $msi = Start-Process msiexec.exe -ArgumentList @('/i',('"'+$prior+'"'),'/qn','/norestart') -PassThru -Wait -WindowStyle Hidden
-    if ($msi.ExitCode -or (Get-ItemPropertyValue $reg Version) -ne '1.1.0' -or !(Test-Path $link)) {throw 'Baseline MSI failed'}
+    if ($msi.ExitCode -or (Get-ItemPropertyValue $reg Version) -ne $Baseline -or !(Test-Path $link)) {throw 'Baseline MSI failed'}
 } else {
     Expand-Archive -LiteralPath $prior -DestinationPath $dir
     Set-Content -LiteralPath "$dir\keep.txt" -Value 'preserve'
@@ -37,9 +46,9 @@ $status = Join-Path $data 'update-status.txt'
 $settings = Join-Path $data 'Settings.xml'
 $stage = Join-Path $dir '.silicon-update-v1'
 foreach ($file in 'Silicon.exe','Silicon.Studio.exe') {
-    if ((Get-Item "$dir\$file").VersionInfo.FileVersion -ne '1.1.0.0') {throw 'Wrong starting version'}
+    if ((Get-Item "$dir\$file").VersionInfo.FileVersion -ne "$Baseline.0") {throw 'Wrong starting version'}
 }
-Write-Host "PASS original 1.1.0 $Package hash and both executable versions"
+Write-Host "PASS original $Baseline $Package hash and both executable versions"
 # Preserve an existing image without ever exporting pixels from the test machine.
 Add-Type -AssemblyName System.Drawing
 New-Item -Path $captures -ItemType Directory | Out-Null
@@ -70,11 +79,11 @@ if ($keys[0] -ne 'Ctrl+Alt+S' -or ([xml](Get-Content $settings -Raw)).Preference
 Wait-SiliconState {
     (Get-Content $status -Raw -ErrorAction SilentlyContinue) -like "Silicon $version is ready to install*"
 } 'automatic staging'
-if ($old.HasExited) {throw 'Could not observe staging in 1.1.0'}
+if ($old.HasExited) {throw "Could not observe staging in $Baseline"}
 $manifest = Get-Content "$stage\Silicon-Update.json" -Raw | ConvertFrom-Json
 $staged = (Get-FileHash -LiteralPath "$stage\$asset").Hash
 if ($manifest.version -ne $version -or $manifest.$Package -ne $staged) {throw 'Staged download mismatch'}
-Write-Host "PASS 1.1.0 discovered $version and staged $asset with SHA256 $staged"
+Write-Host "PASS $Baseline discovered $version and staged $asset with SHA256 $staged"
 Wait-SiliconState {
     $old.HasExited -and (Get-Content $status -Raw -ErrorAction SilentlyContinue) -eq "Updated to Silicon $version." -and (Test-Path $ready)
 } 'automatic restart'
@@ -84,7 +93,7 @@ if ($old.ExitCode -ne 0 -or $new.Path -ne $exe -or $new.Id -eq $old.Id) {throw '
 if ((Compare-Object $keys @($info | Select-Object -Skip 1)) -or (Get-FileHash $settings).Hash -ne $profileHash -or
     (Get-FileHash $kept).Hash -ne $pictureHash) {throw 'Shortcut, settings or image changed'}
 $elapsed = [Math]::Round($watch.Elapsed.TotalSeconds,1)
-Write-Host "PASS unattended 1.1.0 to $version after $elapsed seconds, new PID, same settings, PNG and Ctrl+Alt+S"
+Write-Host "PASS unattended $Baseline to $version after $elapsed seconds, new PID, same settings, PNG and Ctrl+Alt+S"
 foreach ($file in 'Silicon.exe','Silicon.Studio.exe') {
     if ((Get-Item "$dir\$file").VersionInfo.FileVersion -ne "$version.0") {throw "Wrong updated version of $file"}
 }
