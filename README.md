@@ -2,7 +2,7 @@
 
 **[Download the Windows x64 installer](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.msi)** · [ZIP](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.zip) · [Release notes and checksums](https://github.com/dormonf/Silicon/releases/latest)
 
-Run the MSI and open **Silicon** from Start. For the ZIP, extract all files together and launch **Silicon.exe**. These packages are unsigned. They do not change Windows startup or close another capture tool.
+Run the MSI and open **Silicon** from Start. For the ZIP, extract all files together and launch **Silicon.exe**. Studio needs a graphics driver with OpenGL 2.0 or newer. These packages are unsigned. They do not change Windows startup or close another capture tool.
 
 On a new profile, press **Ctrl+Alt+S** to capture a region. The first launch offers to review shortcuts from Screenpresso, ShareX and Greenshot in standard local folders. Select **Review shortcuts** to read a configuration, check the actions to copy and choose **Import selected**. You can also keep the defaults and return to **Settings → Shortcuts → Import shortcuts** later. Unsupported actions, including numeric ShareX job IDs, are skipped. Only shortcuts are copied. If another tool still holds a key, exit that tool or reassign the shortcut.
 

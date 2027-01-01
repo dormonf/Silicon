@@ -27,6 +27,23 @@ foreach ($file in 'Silicon.exe','Silicon.Studio.exe','Start here.txt','THIRD-PAR
     }
 }
 Write-Host 'PASS MSI per-user installation, Start menu shortcut and ZIP parity'
+# The hosted display driver only supports OpenGL 1.1. Provide Mesa software
+# rendering to this disposable installation after comparing the actual packages.
+# No VM drivers or captured images are distributed.
+$mesa = Join-Path $env:RUNNER_TEMP 'silicon-mesa'
+New-Item -ItemType Directory -Path $mesa | Out-Null
+curl.exe -fsSL --proto '=https' --max-time 90 --retry 2 -o "$mesa\mesa.7z" https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-x64-26.3.3.7z
+if ($LASTEXITCODE -or (Get-FileHash -LiteralPath "$mesa\mesa.7z").Hash -ne '4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47') {
+    throw 'Unexpected Mesa software renderer archive'
+}
+& 7z.exe e "$mesa\mesa.7z" '-r' '*.dll' "-o$mesa" -y
+if ($LASTEXITCODE -or !(Test-Path "$mesa\opengl32.dll")) {throw 'Software rendering unavailable'}
+$testLibraries = @(Get-ChildItem -LiteralPath $mesa -Filter '*.dll' -File)
+foreach ($lib in $testLibraries) {
+    if (Test-Path -LiteralPath (Join-Path $appDir $lib.Name)) {throw 'Unexpected existing app library'}
+    Copy-Item -LiteralPath $lib.FullName -Destination $appDir
+}
+Write-Host 'Test VM graphics driver is Mesa llvmpipe 26.3.3'
 $tray = Start-Process $app -ArgumentList '--tray' -PassThru -WindowStyle Hidden
 try {
     for ($i=0;$i -lt 100 -and !(Test-Path $ready);$i++) { Start-Sleep -Milliseconds 150 }
@@ -104,6 +121,12 @@ public static class SiliconTestBounds {
     if (!$tray.WaitForExit(10000)) {throw 'Silicon did not quit'}
 }
 if (!$studio.WaitForExit(10000)) {throw 'Workspace did not exit'}
+foreach ($lib in $testLibraries) {
+    $copy = Join-Path $appDir $lib.Name
+    if ((Get-FileHash -LiteralPath $copy).Hash -eq (Get-FileHash -LiteralPath $lib.FullName).Hash) {
+        Remove-Item -LiteralPath $copy
+    }
+}
 Invoke-SiliconMsi '/x'
 if ((Test-Path $app) -or (Test-Path $link) -or !(Test-Path $png.FullName) -or !(Test-Path "$dir\Settings.xml")) {
     throw 'Incomplete removal or lost user data'
