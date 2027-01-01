@@ -168,7 +168,7 @@ impl Drop for Apartment {
 
 #[test]
 #[ignore = "requires an opted-in GitHub-hosted Windows desktop with signed-out Discord"]
-fn signed_out_fields() {
+fn desktop_windows() {
     exercise(false);
 }
 
@@ -176,6 +176,87 @@ fn signed_out_fields() {
 #[ignore = "requires an opted-in GitHub-hosted Windows desktop with Edge"]
 fn signed_out_web() {
     exercise(true);
+}
+
+// A new client first displays its standalone updater. Limit this check to
+// small, non-editable windows. Compare known public status strings in memory
+// and only emit a fixed category, never provider text.
+unsafe fn startup_status(api: &IUIAutomation, root: HWND) -> Option<&'static str> {
+    let node = api.ElementFromHandle(ComWindow(root)).ok()?;
+    let condition = api
+        .CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_TextControlTypeId.0),
+        )
+        .ok()?;
+    let items = node.FindAll(TreeScope_Descendants, &condition).ok()?;
+    for i in 0..items.Length().ok()?.min(12) {
+        let label = items
+            .GetElement(i)
+            .ok()?
+            .CurrentName()
+            .ok()?
+            .to_string()
+            .to_lowercase();
+        for term in [
+            "update failed",
+            "retrying",
+            "checking for updates",
+            "downloading",
+            "installing",
+            "starting",
+            "connecting",
+        ] {
+            if label.contains(term) {
+                return Some(term);
+            }
+        }
+    }
+    None
+}
+
+fn startup_snap(targets: &Targets, root: HWND, outer: Rect) -> bool {
+    let point = POINT {
+        x: outer.x + outer.w / 2,
+        y: outer.y + outer.h / 2,
+    };
+    if targets.window_at(point) != Some((root, outer)) {
+        return false;
+    }
+    let Ok(surface) = Surface::freeze(outer) else {
+        return false;
+    };
+    let view = View {
+        screen: outer,
+        display: monitor_at(point),
+        point,
+        dpi: dpi_at(point),
+        selected: Rect::default(),
+        cursor: false,
+        color: false,
+        rgb: false,
+        help: false,
+        dragging: false,
+        scrollable: false,
+        zoom: 9,
+        mode: "REGION",
+        position: None,
+    };
+    let mut hover = Hover::default();
+    let first = hover.select(targets, &surface, view, false, false);
+    sleep(Duration::from_millis(550));
+    if window_bounds(root, targets.screen) != Some(outer) {
+        return false;
+    }
+    hover.poll(view);
+    let pick = hover.select(targets, &surface, view, false, false);
+    let whole = hover.select(targets, &surface, view, true, false);
+    assert_eq!(whole, (outer, "WINDOW"), "Discord startup Shift");
+    assert!(outer.covers(pick.0) && pick.0.contains(point));
+    assert!(outer.covers(first.0) && first.0.contains(point));
+    assert!(!hover.scroll_target(whole.0));
+    println!("PASS Discord desktop startup window {outer:?} first={first:?} default={pick:?} Shift={whole:?}");
+    true
 }
 
 fn exercise(web: bool) {
@@ -227,9 +308,12 @@ fn exercise(web: bool) {
     let mut launcher: Option<std::process::Child> = None;
     let mut finished = false;
     let mut attempts = 0;
+    let mut startup = false;
+    let mut saw_form_window = false;
+    let mut update_failure = false;
     let mut last = String::new();
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(if web { 40 } else { 90 }) {
+    while start.elapsed() < Duration::from_secs(if web { 40 } else { 155 }) {
         let targets = Targets::collect(screen);
         let mut state = "no visible app window".to_owned();
         let mut visible = false;
@@ -256,6 +340,21 @@ fn exercise(web: bool) {
                 }
             };
             state = format!("pid={pid} window={outer:?} edit bounds and password flags={fields:?}");
+            if !web
+                && fields.is_empty()
+                && (190..=440).contains(&outer.w)
+                && (210..=480).contains(&outer.h)
+            {
+                if !startup {
+                    startup = startup_snap(&targets, root, outer);
+                }
+                if let Some(status) = unsafe { startup_status(&api, root) } {
+                    state.push_str(&format!(" startup={status}"));
+                    update_failure |= matches!(status, "update failed" | "retrying");
+                }
+            } else if outer.w > 440 || !fields.is_empty() {
+                saw_form_window = true;
+            }
             let Some(pair) = fields.windows(2).find(|pair| {
                 let [(email, false), (password, true)] = *pair else {
                     return false;
@@ -317,7 +416,7 @@ fn exercise(web: bool) {
                     ]);
             } else {
                 app.current_dir(exe.parent().unwrap())
-                    .args(["--force-renderer-accessibility", "--disable-gpu"]);
+                    .arg("--force-renderer-accessibility");
             }
             let child = app
                 .stdin(Stdio::null())
@@ -343,6 +442,10 @@ fn exercise(web: bool) {
             last = state;
         }
         sleep(Duration::from_millis(1000));
+    }
+    if !web && startup && update_failure && !saw_form_window && attempts == 0 {
+        println!("::warning::SKIP Discord desktop sign-in form. The official updater reported failure. Only startup window snapping was exercised.");
+        return;
     }
     panic!("Discord signed-out form not verified: {last}");
 }

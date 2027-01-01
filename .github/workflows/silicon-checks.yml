@@ -102,7 +102,7 @@ jobs:
           # Rust's test harness returns success even when a filter matches nothing.
           $cases = cargo test --locked --bin Silicon -- --ignored --list
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($case in @('capture::hosted_controls::native_panes_and_scroll_indicators', 'capture::hosted::real_app_snapping', 'capture::hosted_discord::signed_out_fields', 'capture::hosted_discord::signed_out_web')) {
+          foreach ($case in @('capture::hosted_controls::native_panes_and_scroll_indicators', 'capture::hosted::real_app_snapping', 'capture::hosted_discord::desktop_windows', 'capture::hosted_discord::signed_out_web')) {
             if ($cases -notcontains ("${case}: test")) { throw "Missing hosted case $case" }
           }
           foreach ($module in @('explorer','code','excel','discord','webexcel')) {
@@ -169,15 +169,24 @@ jobs:
           SILICON_HOSTED_UI: '1'
         run: |
           cargo test --locked --bin Silicon capture::hosted_discord::signed_out_web -- --exact --ignored --test-threads=1 --nocapture
-      - name: Discord desktop signed-out form
+      - name: Discord desktop startup and signed-out form
         if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' && (inputs.apps == 'all' || inputs.apps == 'discord' || inputs.apps == 'online') }}
         timeout-minutes: 7
         env:
           SILICON_HOSTED_UI: '1'
         run: |
           & ./.github/hosted-apps.ps1 Discord
-          cargo test --locked --bin Silicon capture::hosted_discord::signed_out_fields -- --exact --ignored --test-threads=1 --nocapture
+          cargo test --locked --bin Silicon capture::hosted_discord::desktop_windows -- --exact --ignored --test-threads=1 --nocapture
           $result = $LASTEXITCODE
+          # Only fixed failure categories on the disposable, signed-out VM.
+          # No log content, URLs, profile data or screenshots leave the runner.
+          $dir = Join-Path $env:APPDATA 'discord\logs'
+          if (Test-Path -LiteralPath $dir) {
+            $logs = Get-ChildItem -LiteralPath $dir -Filter '*.log' -File
+            foreach ($marker in @('update failed','error sending request','certificate error','timed out','403 Forbidden','429 Too Many Requests','connection refused','failed to install','failed to download','failed to fetch')) {
+              if ($logs | Select-String -SimpleMatch -Quiet -Pattern $marker) { Write-Host "Discord startup diagnostic $marker" }
+            }
+          }
           if ($result) {
             Get-Process -Name Discord,Update -ErrorAction SilentlyContinue | Select-Object ProcessName,Id,MainWindowHandle,Responding
             Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000;StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction SilentlyContinue |
