@@ -44,11 +44,32 @@ try {
         if ($studio) { break }
         Start-Sleep -Milliseconds 200
     }
-    if (!$studio) {
-        if (Test-Path "$dir\Studio-error.txt") { Get-Content -LiteralPath "$dir\Studio-error.txt" -TotalCount 3 }
-        throw 'No visible Silicon workspace'
-    }
-    Start-Sleep -Milliseconds 1600
+    if (!$studio) {throw 'No visible Silicon workspace'}
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SiliconTestBounds {
+    [StructLayout(LayoutKind.Sequential)] public struct Bounds {public int Left,Top,Right,Bottom;}
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out Bounds rect);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+}
+'@
+    $rect = New-Object SiliconTestBounds+Bounds
+    $hwnd = $studio.MainWindowHandle
+    [void][SiliconTestBounds]::SetForegroundWindow($hwnd)
+    Start-Sleep -Milliseconds 2500
+    if (Test-Path "$dir\Studio-error.txt") {throw 'Studio could not render the workspace'}
+    if (![SiliconTestBounds]::GetWindowRect($hwnd, [ref]$rect)) {throw 'No Studio bounds'}
+    $focused = [SiliconTestBounds]::GetForegroundWindow() -eq $hwnd
+    Write-Host "Studio bounds $($rect.Left),$($rect.Top) to $($rect.Right),$($rect.Bottom) foreground=$focused"
+    $screen = [Drawing.Bitmap]::new(1,1)
+    $g = [Drawing.Graphics]::FromImage($screen)
+    $g.CopyFromScreen(($rect.Left + 210),($rect.Top + 55),0,0,$screen.Size)
+    $ref = $screen.GetPixel(0,0)
+    Write-Host "Header before capture RGB $($ref.R) $($ref.G) $($ref.B)"
+    $g.Dispose()
+    $screen.Dispose()
     # Save a monitor capture only on this VM. Never upload it as an artifact.
     Send-SiliconCommand '--monitor'
     for ($i=0;$i -lt 80;$i++) {
@@ -68,6 +89,7 @@ try {
         for ($y = 0; $y -lt $image.Height; $y += 3) {
             for ($x = 0; $x -lt $image.Width; $x += 3) {
                 $rgb = $image.GetPixel($x,$y).ToArgb() -band 0xffffff
+                if ($x -le $rect.Left -or $x -ge $rect.Right -or $y -le $rect.Top -or $y -ge $rect.Bottom) {continue}
                 if ($rgb -eq 0x181b20) { $ink++ }
                 if ($rgb -eq 0xff640d) { $orange++ }
             }
@@ -77,9 +99,11 @@ try {
     } finally { $image.Dispose() }
     Write-Host 'PASS saved PNG includes opaque Silicon workspace'
 } finally {
+    if (Test-Path "$dir\Studio-error.txt") { Get-Content -LiteralPath "$dir\Studio-error.txt" -TotalCount 4 }
     if (!$tray.HasExited) { Send-SiliconCommand '--quit' }
     if (!$tray.WaitForExit(10000)) {throw 'Silicon did not quit'}
 }
+if (!$studio.WaitForExit(10000)) {throw 'Workspace did not exit'}
 Invoke-SiliconMsi '/x'
 if ((Test-Path $app) -or (Test-Path $link) -or !(Test-Path $png.FullName) -or !(Test-Path "$dir\Settings.xml")) {
     throw 'Incomplete removal or lost user data'
