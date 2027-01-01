@@ -6,12 +6,60 @@ typedef struct {
 } Shape;
 extern void silicon_render(const char *, const Shape *, size_t,
                            void (*)(const unsigned char *, size_t));
+extern void silicon_render_pixels(const unsigned char *, uint32_t, uint32_t, const Shape *, size_t,
+                                  void (*)(const unsigned char *, size_t));
 // Synchronous callback on the main thread.
 static NSData *output;
 static void receive(const unsigned char *bytes, size_t count) {
     output = [NSData dataWithBytes:bytes length:count];
 }
 #import "library.h"
+
+// Decode photos upright at full size. Studio draws and exports these same pixels, so annotations
+// stay aligned. Returns NULL for an ordinary PNG, which the Rust renderer reads from disk. It picks
+// a decoder by file extension and ignores orientation, so other PNGs are decoded here too.
+static CGImageRef copyPhoto(NSURL *url, BOOL *png) CF_RETURNS_RETAINED {
+    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+    CGImageRef image = NULL;
+    size_t index = src ? CGImageSourceGetPrimaryImageIndex(src) : 0;
+    NSDictionary *info =
+        src ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, index, NULL)) : nil;
+    *png = src && CFEqual(CGImageSourceGetType(src) ?: CFSTR(""), CFSTR("public.png")) &&
+           [url.pathExtension.lowercaseString isEqual:@"png"] &&
+           [info[(id)kCGImagePropertyOrientation] intValue] <= 1;
+    if (src && !*png) {
+        long long w = [info[(id)kCGImagePropertyPixelWidth] longLongValue],
+                  h = [info[(id)kCGImagePropertyPixelHeight] longLongValue];
+        // Match the renderer's limits before allocating.
+        if (w > 0 && h > 0 && w <= 65535 && h <= 65535 && w * h <= 100000000)
+            image = CGImageSourceCreateThumbnailAtIndex(src, index, (__bridge CFDictionaryRef) @{
+                (id)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
+                (id)kCGImageSourceCreateThumbnailWithTransform : @YES,
+                (id)kCGImageSourceShouldCacheImmediately : @YES,
+                (id)kCGImageSourceThumbnailMaxPixelSize : @(MAX(w, h))
+            });
+    }
+    if (src)
+        CFRelease(src);
+    return image;
+}
+// The exported PNG carries no profile, so convert wide color to sRGB first.
+static void renderPhoto(CGImageRef image, NSData *marks) {
+    size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    NSMutableData *pixels = [NSMutableData dataWithLength:w * h * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(
+        pixels.mutableBytes, w, h, 8, w * 4, space,
+        (CGBitmapInfo)kCGImageAlphaPremultipliedLast | (CGBitmapInfo)kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (!context)
+        return;
+    CGContextSetBlendMode(context, kCGBlendModeCopy);
+    CGContextDrawImage(context, CGRectMake(0, 0, w, h), image);
+    CGContextRelease(context);
+    silicon_render_pixels(pixels.bytes, (uint32_t)w, (uint32_t)h, marks.bytes,
+                          marks.length / sizeof(Shape), receive);
+}
 @interface Canvas : NSView
 @property NSImage *image;
 @property NSMutableData *marks;
@@ -124,6 +172,7 @@ static void receive(const unsigned char *bytes, size_t count) {
 @property dispatch_source_t watcher;
 @property BOOL refreshing;
 @property NSDate *loaded;
+@property BOOL isPNG;
 @end
 @implementation Studio
 - (void)refresh {
@@ -151,9 +200,18 @@ static void receive(const unsigned char *bytes, size_t count) {
                                           self.files.count];
 }
 - (void)load:(NSURL *)url {
-    NSImage *image = [[NSImage alloc] initWithContentsOfURL:url];
-    NSImageRep *rep = image.representations.firstObject;
-    image.size = NSMakeSize(rep.pixelsWide, rep.pixelsHigh);
+    BOOL png = NO;
+    NSImage *image = nil;
+    CGImageRef photo = copyPhoto(url, &png);
+    if (photo) {
+        image = [[NSImage alloc] initWithCGImage:photo size:NSZeroSize];
+        CGImageRelease(photo);
+    } else if (png) {
+        image = [[NSImage alloc] initWithContentsOfURL:url];
+        NSImageRep *rep = image.representations.firstObject;
+        image.size = NSMakeSize(rep.pixelsWide, rep.pixelsHigh);
+    }
+    self.isPNG = png;
     self.canvas.image = image;
     self.canvas.marks = [NSMutableData data];
     self.canvas.drawing = NO;
@@ -164,7 +222,7 @@ static void receive(const unsigned char *bytes, size_t count) {
                       .fileModificationDate;
     self.window.title = url.lastPathComponent;
     if (!image)
-        self.status.stringValue = @"Cannot open this PNG.";
+        self.status.stringValue = @"Cannot open this image.";
 }
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)t {
     return self.files.count;
@@ -172,10 +230,10 @@ static void receive(const unsigned char *bytes, size_t count) {
 - (NSView *)tableView:(NSTableView *)t
     viewForTableColumn:(NSTableColumn *)column
                    row:(NSInteger)row {
-    NSImageView *v = [t makeViewWithIdentifier:@"thumb" owner:nil] ?: [NSImageView new];
+    ThumbnailView *v = [t makeViewWithIdentifier:@"thumb" owner:nil] ?: [ThumbnailView new];
     v.identifier = @"thumb";
     v.imageScaling = NSImageScaleProportionallyDown;
-    v.image = thumbnail(self.files[row]);
+    showThumbnail(v, self.files[row]);
     v.toolTip = self.files[row].lastPathComponent;
     return v;
 }
@@ -221,10 +279,14 @@ static void receive(const unsigned char *bytes, size_t count) {
         self.status.stringValue = @"Source changed. Reopen it before exporting.";
         return nil;
     }
-    if (!self.canvas.marks.length)
+    if (!self.isPNG)
+        renderPhoto([self.canvas.image CGImageForProposedRect:NULL context:nil hints:nil],
+                    self.canvas.marks);
+    else if (!self.canvas.marks.length)
         return [NSData dataWithContentsOfURL:self.current];
-    silicon_render(self.current.fileSystemRepresentation, self.canvas.marks.bytes,
-                   self.canvas.marks.length / sizeof(Shape), receive);
+    else
+        silicon_render(self.current.fileSystemRepresentation, self.canvas.marks.bytes,
+                       self.canvas.marks.length / sizeof(Shape), receive);
     NSData *result = output;
     output = nil;
     if (!result)
@@ -413,7 +475,7 @@ static void receive(const unsigned char *bytes, size_t count) {
     }
     [self refresh];
     if (testing) {
-        BOOL passed = [self exerciseStudio];
+        BOOL passed = [self exerciseStudio] && [self exercisePhotos];
         [NSFileManager.defaultManager removeItemAtURL:self.folder error:nil];
         puts(passed ? "Studio fixture passed" : "Studio fixture failed");
         exit(passed ? 0 : 1);
@@ -480,6 +542,88 @@ static void receive(const unsigned char *bytes, size_t count) {
         [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfURL:drag]];
     return drag.isFileURL && edited.pixelsWide == 180 && edited.pixelsHigh == 120 &&
            [edited colorAtX:40 y:10].greenComponent < 0.8;
+}
+// Sideways Display P3 photos: the file's left half is green, which is the top half upright.
+- (BOOL)exercisePhotos {
+    CGColorSpaceRef p3 = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
+    CGContextRef c = CGBitmapContextCreate(NULL, 180, 120, 8, 0, p3,
+                                           (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+    CGContextSetRGBFillColor(c, 1, 1, 1, 1);
+    CGContextFillRect(c, CGRectMake(0, 0, 180, 120));
+    CGFloat parts[] = {.2, .6, .2, 1};
+    CGColorRef green = CGColorCreate(p3, parts);
+    CGContextSetFillColorWithColor(c, green);
+    CGContextFillRect(c, CGRectMake(0, 0, 90, 120));
+    NSColor *expected =
+        [[NSColor colorWithCGColor:green] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    CGColorRelease(green);
+    CGColorSpaceRelease(p3);
+    CGImageRef image = CGBitmapContextCreateImage(c);
+    CGContextRelease(c);
+    BOOL passed = YES;
+    NSDictionary *types = @{
+        @"Photo.jpg" : @"public.jpeg",
+        @"Photo.JPEG" : @"public.jpeg",
+        @"Photo.heic" : @"public.heic",
+        @"Mislabeled.png" : @"public.jpeg",
+        @"Mislabeled.jpg" : @"public.png",
+        @"Rotated.png" : @"public.png"
+    };
+    for (NSString *name in types) {
+        NSURL *url = [self.folder URLByAppendingPathComponent:name];
+        CGImageDestinationRef d = CGImageDestinationCreateWithURL(
+            (__bridge CFURLRef)url, (__bridge CFStringRef)types[name], 1, NULL);
+        if (d) {
+            CGImageDestinationAddImage(d, image, (__bridge CFDictionaryRef) @{
+                (id)kCGImagePropertyOrientation : @6,
+                (id)kCGImageDestinationLossyCompressionQuality : @1
+            });
+            passed &= CGImageDestinationFinalize(d);
+            CFRelease(d);
+        }
+        NSData *before = [NSData dataWithContentsOfURL:url];
+        [self openFile:name];
+        passed &= [self.current.lastPathComponent isEqual:name];
+        url = self.current;
+        NSImage *small = thumbnail(url);
+        NSData *plain = self.png;
+        NSBitmapImageRep *copied = plain ? [NSBitmapImageRep imageRepWithData:plain] : nil;
+        NSColor *top = [copied colorAtX:60 y:40], *bottom = [copied colorAtX:60 y:140];
+        passed &= before.length && !self.pinButton.enabled &&
+                  small.size.width < small.size.height &&
+                  NSEqualSizes(self.canvas.image.size, NSMakeSize(120, 180)) &&
+                  plain.length > 8 && !memcmp(plain.bytes, "\x89PNG", 4) &&
+                  copied.pixelsWide == 120 && copied.pixelsHigh == 180 &&
+                  fabs(top.redComponent - expected.redComponent) < .03 &&
+                  fabs(top.greenComponent - expected.greenComponent) < .03 &&
+                  fabs(top.blueComponent - expected.blueComponent) < .03 &&
+                  bottom.redComponent > .97 && bottom.blueComponent > .97;
+        Shape box = {1, 20, 100, 100, 160};
+        [self.canvas.marks appendBytes:&box length:sizeof box];
+        [self save:nil];
+        NSBitmapImageRep *edited =
+            [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfURL:self.current]];
+        NSInteger row = [self.files indexOfObject:url];
+        passed &= ![self.current isEqual:url] && [self.current.pathExtension isEqual:@"png"] &&
+                  edited.pixelsWide == 120 && edited.pixelsHigh == 180 &&
+                  [edited colorAtX:60 y:100].blueComponent < .5 &&
+                  [edited colorAtX:60 y:130].blueComponent > .97 && row != NSNotFound &&
+                  [(NSURL *)[self tableView:self.table pasteboardWriterForRow:row] isEqual:url] &&
+                  [before isEqual:[NSData dataWithContentsOfURL:url]];
+        if (!passed) {
+            printf("Photo check failed: %s\n", name.UTF8String);
+            break;
+        }
+    }
+    CGImageRelease(image);
+    // A damaged file stays listed but cannot be exported.
+    [@"not a photo" writeToURL:[self.folder URLByAppendingPathComponent:@"Broken.jpg"]
+                    atomically:YES
+                      encoding:NSUTF8StringEncoding
+                         error:nil];
+    [self openFile:@"Broken.jpg"];
+    return passed && !self.canvas.image && !self.png &&
+           [self.status.stringValue isEqual:@"Cannot open this image."];
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {
     return YES;

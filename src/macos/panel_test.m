@@ -142,9 +142,18 @@ int main(void) {
         [app.library close];
         // Simulate reinstalling into an existing folder without a Silicon index.
         NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        NSData *jpg = [bitmap representationUsingType:NSBitmapImageFileTypeJPEG properties:@{}];
+        NSMutableData *heic = [NSMutableData data];
+        CGImageDestinationRef encoder = CGImageDestinationCreateWithData(
+            (__bridge CFMutableDataRef)heic, CFSTR("public.heic"), 1, NULL);
+        CGImageDestinationAddImage(encoder, bitmap.CGImage, NULL);
+        assert(CGImageDestinationFinalize(encoder));
+        CFRelease(encoder);
+        NSArray *kinds = @[ @"PNG", @"jpg", @"JPEG", @"HEIC" ];
+        NSArray *bodies = @[ png, jpg, jpg, heic ];
         for (int i = 0; i < 2000; i++) {
-            NSString *name = [NSString stringWithFormat:@"Prior app %d.PNG", i];
-            assert([png writeToFile:[app.folder stringByAppendingPathComponent:name]
+            NSString *name = [NSString stringWithFormat:@"Prior app %d.%@", i, kinds[i % 4]];
+            assert([bodies[i % 4] writeToFile:[app.folder stringByAppendingPathComponent:name]
                          atomically:NO]);
         }
         NSString *nested = [app.folder stringByAppendingPathComponent:@"Older"];
@@ -156,9 +165,15 @@ int main(void) {
                      atomically:NO]);
         assert([png writeToFile:[app.folder stringByAppendingPathComponent:@".hidden.png"]
                      atomically:NO]);
-        NSData *jpg = [bitmap representationUsingType:NSBitmapImageFileTypeJPEG properties:@{}];
-        assert([jpg writeToFile:[app.folder stringByAppendingPathComponent:@"other.jpg"]
+        assert([jpg writeToFile:[nested stringByAppendingPathComponent:@"nested.jpg"]
                      atomically:NO]);
+        assert([heic writeToFile:[app.folder stringByAppendingPathComponent:@".hidden.heic"]
+                      atomically:NO]);
+        assert([jpg writeToFile:[app.folder stringByAppendingPathComponent:@"other.gif"]
+                     atomically:NO]);
+        assert([fm createSymbolicLinkAtPath:[app.folder stringByAppendingPathComponent:@"link.jpg"]
+                        withDestinationPath:[nested stringByAppendingPathComponent:@"nested.jpg"]
+                                      error:nil]);
         PanelFixture *fresh = [PanelFixture new];
         fresh.folder = app.folder;
         [fresh history:nil];
@@ -169,7 +184,37 @@ int main(void) {
         assert([fresh.files.firstObject.lastPathComponent hasPrefix:@"Prior app"]);
         assert([fresh.files.lastObject.lastPathComponent isEqual:@"Sample 0.png"]);
         assert(thumbnail(fresh.files.firstObject) && thumbnail(fresh.files.lastObject));
+        // History rows fill in from the background queue.
+        for (NSURL *url in [fresh.files subarrayWithRange:NSMakeRange(0, 4)]) {
+            ThumbnailView *view = [ThumbnailView new];
+            showThumbnail(view, url);
+            waitFor(^BOOL {
+              return view.image != nil;
+            });
+        }
         [fresh.library close];
+        // Recents mixes formats and passes over a damaged newest file.
+        NSArray *latest = @[ @"Newest.jpg", @"Photo.heic", @"Photo.jpeg", @"Shot.png" ];
+        NSArray *contents = @[ [NSData dataWithBytes:"broken" length:6], heic, jpg, png ];
+        for (int i = 0; i < 4; i++) {
+            NSString *path = [app.folder stringByAppendingPathComponent:latest[i]];
+            assert([contents[i] writeToFile:path atomically:NO]);
+            assert([fm setAttributes:@{
+                NSFileModificationDate : [NSDate dateWithTimeIntervalSinceNow:600 - i]
+            }
+                        ofItemAtPath:path
+                               error:nil]);
+        }
+        [fresh togglePanel:nil];
+        waitFor(^BOOL {
+          return fresh.strip.subviews.count == 3;
+        });
+        for (int i = 0; i < 3; i++) {
+            RecentTile *tile = (RecentTile *)fresh.strip.subviews[i];
+            assert([tile.file.lastPathComponent isEqual:latest[i + 1]]);
+            assert([(NSURL *)tile.dragItem.item isEqual:tile.file]);
+        }
+        [fresh dismissPanel];
         assert([fm removeItemAtPath:app.folder error:nil]);
         puts("Panel fixture passed");
     }
