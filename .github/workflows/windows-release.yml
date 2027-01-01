@@ -1,10 +1,30 @@
 name: Windows release candidate
 on:
   workflow_dispatch:
+    inputs:
+      published:
+        description: Test the live stable release from an untouched 1.1.0 installation
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
+  published-upgrade:
+    if: inputs.published
+    runs-on: windows-2025
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [msi, zip]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Observe unattended installation through the public feed
+        run: ./.github/check-published.ps1 -Package ${{ matrix.package }}
   package:
+    if: ${{ !inputs.published }}
     runs-on: windows-2025
     timeout-minutes: 50
     env:
@@ -42,6 +62,12 @@ jobs:
       - name: Verify clean install, first launch, capture and removal
         timeout-minutes: 4
         run: ./.github/check-install.ps1
+      - name: Check out the released 1.1.0 updater for the isolated test
+        uses: actions/checkout@v7
+        with:
+          ref: 98de08a506d0fe569e225b7a80cff3f38282bee7
+          path: build/update-fixture
+          persist-credentials: false
       - name: Verify automatic MSI and portable upgrades on an isolated feed
         timeout-minutes: 8
         run: ./.github/check-update.ps1

@@ -17,32 +17,25 @@ $pngHash = (Get-FileHash -LiteralPath $png.FullName).Hash
 $fixture = Join-Path $pwd 'build\update-fixture'
 $feed = Join-Path $env:RUNNER_TEMP 'Silicon update feed'
 $portable = Join-Path $env:RUNNER_TEMP 'Silicon portable'
-New-Item -ItemType Directory -Path $fixture,$feed | Out-Null
+New-Item -ItemType Directory -Path $feed | Out-Null
 $env:SILICON_TEST_FEED = $feed
 $name = 'Silicon-Windows-x64'
 $version = ([regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "(\d+\.\d+\.\d+)"')).Groups[1].Value
-if (!$version -or [version]$version -le [version]'1.0.0') { throw 'Expected a newer Silicon version' }
+if (!$version -or [version]$version -le [version]'1.1.0') { throw 'Expected a newer Silicon version' }
 
-# The real 1.0.0 tray predates updates. Keep both original packages intact
-# except for a 1.0.0 test tray built from an isolated copy of this checkout.
+# Only the public key and transport change in this isolated build of 1.1.0.
+# check-published.ps1 separately tests unmodified, publicly shipped binaries.
+if ((git -C $fixture rev-parse HEAD) -ne '98de08a506d0fe569e225b7a80cff3f38282bee7') {throw 'Wrong baseline'}
 function Get-PreviousPackage([string]$extension, [string]$digest) {
-    $file = Join-Path $env:RUNNER_TEMP "Silicon-1.0.0.$extension"
-    curl.exe -fsSL --proto '=https' --max-time 90 --retry 2 -o $file "https://github.com/dormonf/Silicon/releases/download/v1.0.0/$name.$extension"
-    if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $file).Hash -ne $digest) { throw "Wrong 1.0.0 $extension" }
+    $file = Join-Path $env:RUNNER_TEMP "Silicon-1.1.0.$extension"
+    curl.exe -fsSL --proto '=https' --max-time 90 --retry 2 -o $file "https://github.com/dormonf/Silicon/releases/download/v1.1.0/$name.$extension"
+    if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $file).Hash -ne $digest) { throw "Wrong 1.1.0 $extension" }
     return $file
 }
-$priorMsi = Get-PreviousPackage msi '3d30af74f88731130ef473e3b8e0d17c27468c0e75c3f3c64022a3c2ec6892cf'
-$priorZip = Get-PreviousPackage zip '11f750705de5442f7fd61c57f634b01c7669f3d91fb98ecd704263f045f06c1b'
+$priorMsi = Get-PreviousPackage msi 'b62644aecdec7fa3c94b5ae96bb99315f86b655aec117ec9e87b376ca1eceb69'
+$priorZip = Get-PreviousPackage zip '6b678257fbba084f642d9df90497ca3e6cac3a0416b8f5dcbb421198d117fe6e'
 Expand-Archive -LiteralPath $priorZip -DestinationPath $portable
 Copy-Item -LiteralPath "dist\$name.msi","dist\$name.zip" -Destination $feed
-Copy-Item -LiteralPath 'Cargo.toml','Cargo.lock','src','build.rs','Silicon.rc','app.manifest','assets' -Recurse -Destination $fixture
-foreach ($manifest in 'Cargo.toml','Cargo.lock') {
-    $path = Join-Path $fixture $manifest
-    $text = [IO.File]::ReadAllText($path)
-    $changed = $text -creplace ('(name = "silicon"\r?\nversion = ")' + [regex]::Escape($version) + '"'), '${1}1.0.0"'
-    if ($changed -ceq $text) { throw "Silicon version missing in $manifest" }
-    [IO.File]::WriteAllText($path, $changed)
-}
 $key = [Security.Cryptography.ECDsaCng]::new(256)
 try {
     $public = $key.Key.Export([Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
@@ -67,7 +60,7 @@ pub(super) fn get(url: &str, limit: usize) -> Result<Vec<u8>, String> {
 cargo build --manifest-path "$fixture\Cargo.toml" --target-dir "$pwd\target" --locked --release --features distribution --bin Silicon
 if ($LASTEXITCODE) { throw 'Test tray build failed' }
 $testTray = Join-Path $pwd 'target\release\Silicon.exe'
-if ((Get-Item $testTray).VersionInfo.FileVersion -notlike '1.0.0*') { throw 'Wrong test tray version' }
+if ((Get-Item $testTray).VersionInfo.FileVersion -ne '1.1.0.0') { throw 'Wrong test tray version' }
 
 Add-Type -TypeDefinition @'
 using System;
@@ -110,7 +103,7 @@ function Test-SiliconUpgrade([string]$directory, [bool]$automatic) {
             Wait-ForUpgradeState { (Get-Content $status -Raw -ErrorAction SilentlyContinue) -match 'ready to install' } 'staged automatic update'
             Start-Sleep -Seconds 6
             if ($old.HasExited) { throw 'Tray exited during Studio activity' }
-            Write-Host 'PASS signed MSI staged and deferred while simulated Studio activity is present'
+            Write-Host 'PASS signed update staged and deferred while simulated Studio activity is present'
         } else {
             Start-Sleep -Seconds 8
             if ($old.HasExited -or (Test-Path "$feed\requested")) { throw 'Automatic updates ignored opt-out' }
@@ -140,13 +133,21 @@ function Test-SiliconUpgrade([string]$directory, [bool]$automatic) {
 
 Invoke-SiliconInstaller '/i' $priorMsi
 $reg = 'HKCU:\Software\dormonf\Silicon'
-if ((Get-ItemPropertyValue $reg Version) -ne '1.0.0') { throw 'Expected installed 1.0.0' }
+if ((Get-ItemPropertyValue $reg Version) -ne '1.1.0') { throw 'Expected installed 1.1.0' }
 Test-SiliconUpgrade $installed $true
 if ((Get-ItemPropertyValue $reg Version) -ne $version) { throw 'MSI registration did not update' }
 Invoke-SiliconInstaller '/x' "$feed\$name.msi"
 if (Test-Path "$installed\Silicon.exe") { throw 'Updated MSI did not uninstall' }
 Write-Host 'PASS MSI major upgrade, registration and uninstall'
 
+Set-Content -LiteralPath "$portable\keep.txt" -Value 'unrelated'
+Test-SiliconUpgrade $portable $true
+if ((Get-Content -LiteralPath "$portable\keep.txt") -ne 'unrelated') { throw 'Portable upgrade touched unrelated file' }
+Write-Host 'PASS unattended ZIP upgrade preserves unrelated files'
+
+# Exercise the optional manual path separately from both automatic updates.
+$portable = Join-Path $env:RUNNER_TEMP 'Silicon opt out'
+Expand-Archive -LiteralPath $priorZip -DestinationPath $portable
 $profileText = [IO.File]::ReadAllText($settings)
 $profileText = $profileText -replace '<AutomaticUpdates>[^<]*</AutomaticUpdates>', ''
 [IO.File]::WriteAllText($settings, $profileText.Replace('</Preferences>', '<AutomaticUpdates>false</AutomaticUpdates></Preferences>'))

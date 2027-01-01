@@ -1,6 +1,6 @@
 [package]
 name = "silicon"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2021"
 description = "Native Windows screenshot, clipboard and recording launcher"
 publish = false

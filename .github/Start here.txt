@@ -29,7 +29,14 @@ To close the app completely, right-click the tray icon and choose Quit.
 Video requires FFmpeg and FFprobe on PATH. Android capture requires ADB.
 Windows OCR needs the relevant language pack. None are bundled here.
 
-04   Remove
+04   Automatic updates
+
+Leave Silicon in the tray. Once a day it checks GitHub for a signed
+stable update. Automatic installation waits until Silicon's windows
+are closed and your PC is idle. Your settings and captures stay put.
+Use Settings > Updates to see the status or change this preference.
+
+05   Remove
 
 Quit Silicon. Uninstall the MSI through Windows Settings > Apps, or
 delete the extracted ZIP folder. Your screenshots and the settings and
