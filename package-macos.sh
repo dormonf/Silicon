@@ -14,11 +14,18 @@ cleanup() {
 }
 trap cleanup EXIT
 export CARGO_TARGET_DIR="$work/target"
+# Keep the builder's home directory out of panic locations in the public binaries.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build"
 ./build-macos.sh
 app="$CARGO_TARGET_DIR/release/Silicon.app"
 for binary in Silicon SiliconStudio; do
     [[ "$(lipo -archs "$app/Contents/MacOS/$binary")" == arm64 ]]
 done
+if grep -raFq "$HOME" "$app"; then
+    echo "The app contains paths from $HOME" >&2
+    exit 1
+fi
+test -s "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
 xcrun clang -Wall -Werror -fobjc-arc packaging/macos/background.m -framework Cocoa -o "$work/render"
 "$work/render" "$work"
 name=Silicon-macOS-arm64.dmg

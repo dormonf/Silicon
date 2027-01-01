@@ -11,6 +11,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$icons"
 xcrun clang -fobjc-arc -Wall -Werror src/macos/icon.m -framework Cocoa -o "$dir/silicon-icon"
 "$dir/silicon-icon" "$icons"
 iconutil -c icns "$icons" -o "$app/Contents/Resources/Silicon.icns"
+python3 packaging/macos/notices.py "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
 # Replace by rename so an open editor can finish using its original executable.
 for binary in Silicon SiliconStudio; do
     destination="$app/Contents/MacOS/$binary"

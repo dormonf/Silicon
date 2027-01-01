@@ -1,6 +1,6 @@
 # Silicon for macOS (Apple Silicon preview)
 
-Build on an Apple Silicon Mac with the Apple command line tools and stable Rust. Run `./build-macos.sh` and open `target/release/Silicon.app`. The build renders the Windows Silicon design from Icon.ps1 at native Mac icon sizes. The local build is ad hoc signed. macOS may ask for screen recording access again after a rebuild.
+Build on an Apple Silicon Mac with the Apple command line tools (including Python 3) and stable Rust. Run `./build-macos.sh` and open `target/release/Silicon.app`. The build renders the Windows Silicon design from Icon.ps1 at native Mac icon sizes. The local build is ad hoc signed. macOS may ask for screen recording access again after a rebuild.
 
 The welcome guide shows the capture shortcuts and your save location. Choose **Use This Folder** for the current folder (initially **Pictures/Silicon**) or **Choose Folder…** to change it. Changing folders leaves earlier files in place. Reopen the guide under **Settings → Show Guide**.
 
@@ -52,7 +52,7 @@ python3 -m pip install dmgbuild==1.6.5
 ./package-macos.sh
 ```
 
-The script builds in a temporary directory, renders standard and Retina Finder artwork, creates a compressed read-only disk image and checks the Applications link. It copies the app out to a temporary location, verifies both signatures and runs the offscreen Studio fixture before writing the DMG and its SHA-256 file to `dist/`. Run it in a logged-in desktop session.
+The script builds in a temporary directory, renders standard and Retina Finder artwork, creates a compressed read-only disk image and checks the Applications link. It copies the app out to a temporary location, verifies both signatures, rejects binaries containing your home directory path and runs the offscreen Studio fixture before writing the DMG and its SHA-256 file to `dist/`. Run it in a logged-in desktop session.
 
 For preview releases, create a separate GitHub prerelease from the tested commit with a tag like `macos-v1.1.5-preview.1`. Attach both files, verify their published hashes and update the versioned Mac links in README.md. Leave Windows Latest and its signed update manifest untouched. Do not mark a Mac-only release as Latest.
 
