@@ -48,9 +48,42 @@ static void waitFor(BOOL (^ready)(void)) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
     assert(ready());
 }
+static void testMacUpdates(void) {
+    NSString *preview = @"macos-v1.1.6-preview.2";
+    NSString *final = @"macos-v1.1.6";
+    assert(newerMacVersion(@"macos-v1.1.6-preview.10", preview));
+    assert(newerMacVersion(final, preview));
+    assert(!newerMacVersion(preview, final));
+    assert(!newerMacVersion(final, final));
+    assert(newerMacVersion(@"macos-v1.10.0", @"macos-v1.9.9"));
+    assert(!macVersion(@"macos-v1.2.3/other"));
+    assert(!latestMacTag(@{@"message": @"rate limited"}));
+    NSArray *assets = @[ @{@"name": @"Silicon-macOS-arm64.dmg", @"state": @"uploaded"} ];
+    NSArray *releases = @[
+        @{@"tag_name": @"v9.0.0", @"draft": @NO, @"assets": assets},
+        @{@"tag_name": @"macos-v8.0.0", @"draft": @YES, @"assets": assets},
+        @{@"tag_name": @"macos-v7.0.0", @"draft": @NO, @"assets": @[]},
+        @{@"tag_name": preview, @"draft": @NO, @"assets": assets},
+        @{@"tag_name": @"macos-v1.1.5", @"draft": @NO, @"assets": assets},
+        NSNull.null
+    ];
+    assert([latestMacTag(releases) isEqual:preview]);
+}
+
+static void checkUpdateButton(NSWindow *window) {
+    for (NSView *view in window.contentView.subviews)
+        for (NSButton *button in view.subviews)
+            if ([button isKindOfClass:NSButton.class] && button.action == @selector(checkUpdate:)) {
+                assert([button.title isEqual:@"Update"] && NSMaxY(button.frame) < 80);
+                return;
+            }
+    assert(false);
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        testMacUpdates();
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         PanelFixture *app = [PanelFixture new];
         app.folder = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
@@ -152,14 +185,17 @@ int main(void) {
                app.panel);
         ReleaseEvent(event);
         [app history:nil];
+        checkUpdateButton(app.library);
         waitFor(^BOOL {
           return app.files.count == 5;
         });
         assert(!app.panel);
         NSWindow *library = app.library;
         [app settings:nil];
+        checkUpdateButton(app.library);
         assert(app.library == library && !app.table);
         [app history:nil];
+        checkUpdateButton(app.library);
         assert(app.library == library && app.table);
         [app.library close];
         // The region style defaults to macOS and changes with the picture that was clicked.

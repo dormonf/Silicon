@@ -4,7 +4,10 @@ cd "$(dirname "$0")"
 export MACOSX_DEPLOYMENT_TARGET=11.0
 cargo build --release --locked
 dir="${CARGO_TARGET_DIR:-target}/release"
-version=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
+# Mac releases are independent of the Windows Cargo version. See MACOS.md.
+version=1.1.6
+build=2
+tag="macos-v$version-preview.1"
 app="$dir/Silicon.app"
 icons="$dir/Silicon.iconset"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$icons"
@@ -27,7 +30,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleIdentifier</key><string>com.github.gunter1235.silicon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
-<key>CFBundleVersion</key><string>$version</string>
+<key>CFBundleVersion</key><string>$build</string>
+<key>SiliconReleaseTag</key><string>$tag</string>
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>

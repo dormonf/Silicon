@@ -10,6 +10,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/macos/library.h");
         println!("cargo:rerun-if-changed=src/macos/recent.h");
         println!("cargo:rerun-if-changed=src/macos/region.h");
+        println!("cargo:rerun-if-changed=src/macos/updates.h");
         for (binary, source) in [("Silicon", "host"), ("SiliconStudio", "studio")] {
             let file = format!("src/macos/{source}.m");
             let object = out.join(format!("{source}.o"));
