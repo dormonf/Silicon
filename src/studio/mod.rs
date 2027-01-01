@@ -188,11 +188,15 @@ fn texture(ctx: &egui::Context, name: &str, im: &RgbaImage) -> egui::TextureHand
     )
 }
 fn skin(ctx: &egui::Context) {
-    ctx.set_visuals(egui::Visuals::light());
-    ctx.style_mut(|s| {
+    // Apply both styles so late system-theme events cannot reset the toolbar.
+    ctx.set_theme(egui::Theme::Light);
+    ctx.all_styles_mut(|s| {
+        s.visuals = egui::Visuals::light();
         s.visuals.window_fill = Color32::WHITE;
         s.visuals.panel_fill = Color32::WHITE;
         s.visuals.extreme_bg_color = Color32::WHITE;
+        s.visuals.widgets.noninteractive.fg_stroke.color = INK;
+        s.visuals.widgets.inactive.fg_stroke.color = INK;
         s.visuals.widgets.inactive.weak_bg_fill = PAPER;
         s.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(255, 235, 218);
         s.visuals.widgets.active.weak_bg_fill = Color32::from_rgb(255, 214, 188);
@@ -529,6 +533,9 @@ pub fn run() -> Result<(), String> {
         let initial = prefs::fresh(&home, &legacy)?;
         #[cfg(feature = "distribution")]
         let initial = prefs::distribution(&home)?;
+        #[cfg(feature = "distribution")]
+        fs::create_dir_all(Profile::parse(&initial)?.folder)
+            .map_err(|e| format!("Could not create the Silicon capture folder. {e}"))?;
         prefs::replace(&dir, &initial)?;
     }
     if arg == "init" {

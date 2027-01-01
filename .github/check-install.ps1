@@ -55,7 +55,7 @@ try {
     if ($status[0] -ne "$($tray.Id)" -or $status[1] -ne 'Ctrl+Alt+S') {throw 'Tray or capture shortcut failed'}
     $profile = [xml](Get-Content -Raw -LiteralPath "$dir\Settings.xml")
     $folder = Join-Path $env:USERPROFILE 'Pictures\Silicon'
-    if ($profile.Preferences.Folder -ne $folder -or $profile.Preferences.WelcomePending -ne 'true') {
+    if ($profile.Preferences.Folder -ne $folder -or !(Test-Path -LiteralPath $folder -PathType Container) -or $profile.Preferences.WelcomePending -ne 'true') {
         throw 'Expected a new, clean distribution profile'
     }
     Write-Host 'PASS first launch, clean library, welcome flag and shortcut registration'

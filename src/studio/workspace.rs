@@ -646,8 +646,34 @@ impl Library {
             .show(ctx, |ui| {
                 if ids.is_empty() {
                     ui.vertical_centered(|ui| {
-                        ui.add_space(((ui.available_height() - 116.) / 2.).max(6.));
+                        ui.add_space(((ui.available_height() - 162.) / 2.).max(4.));
                         let empty = self.query.is_empty() && self.kind == 0;
+                        if empty && ui.available_height() > 150. {
+                            let (icon, _) =
+                                ui.allocate_exact_size(Vec2::new(62., 42.), Sense::hover());
+                            let painter = ui.painter();
+                            for (x, y) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {
+                                let pt = icon.center() + Vec2::new(x * 25., y * 17.);
+                                painter.line_segment(
+                                    [pt, pt - Vec2::new(x * 10., 0.)],
+                                    Stroke::new(2.5, INK),
+                                );
+                                painter.line_segment(
+                                    [pt, pt - Vec2::new(0., y * 10.)],
+                                    Stroke::new(2.5, INK),
+                                );
+                            }
+                            let pt = icon.center();
+                            painter.line_segment(
+                                [pt - Vec2::new(7., 0.), pt + Vec2::new(7., 0.)],
+                                Stroke::new(2.5, ORANGE),
+                            );
+                            painter.line_segment(
+                                [pt - Vec2::new(0., 7.), pt + Vec2::new(0., 7.)],
+                                Stroke::new(2.5, ORANGE),
+                            );
+                            ui.add_space(4.);
+                        }
                         ui.label(
                             RichText::new(if empty {
                                 "Ready to capture"
@@ -667,7 +693,15 @@ impl Library {
                                 ),
                             );
                             ui.add_space(6.);
-                            if ui.button("Import files…").clicked() {
+                            if ui
+                                .add(
+                                    egui::Button::new("Import files…")
+                                        .fill(Color32::WHITE)
+                                        .stroke(Stroke::new(1., Color32::from_rgb(202, 210, 221)))
+                                        .min_size(Vec2::new(112., 30.)),
+                                )
+                                .clicked()
+                            {
                                 event = Some("open")
                             }
                         } else {
