@@ -18,8 +18,17 @@ mod gdi;
 #[path = "capture/hosted.rs"]
 mod hosted;
 #[cfg(test)]
+#[path = "capture/hosted_code.rs"]
+mod hosted_code;
+#[cfg(test)]
 #[path = "capture/hosted_controls.rs"]
 mod hosted_controls;
+#[cfg(test)]
+#[path = "capture/hosted_excel.rs"]
+mod hosted_excel;
+#[cfg(test)]
+#[path = "capture/hosted_explorer.rs"]
+mod hosted_explorer;
 #[path = "capture/overlay.rs"]
 mod overlay;
 #[path = "capture/regions.rs"]
