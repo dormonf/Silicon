@@ -1,14 +1,83 @@
 #import "library.h"
 
+// A nonactivating panel must track the pointer even while another app has focus.
+static void trackHover(NSView *view) {
+    NSTrackingAreaOptions options = NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways |
+                                    NSTrackingInVisibleRect | NSTrackingEnabledDuringMouseDrag;
+    [view addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                       options:options
+                                                         owner:view
+                                                      userInfo:nil]];
+}
+
+@interface PanelAction : NSButton
+@property BOOL hovered;
+@property(copy) NSString *shortcut;
+@property NSColor *normalTint;
+@end
+@implementation PanelAction
+- (BOOL)allowsVibrancy {
+    return NO;
+}
+- (void)mouseEntered:(NSEvent *)event {
+    self.hovered = YES;
+    self.contentTintColor = NSColor.selectedMenuItemTextColor;
+    self.needsDisplay = YES;
+}
+- (void)mouseExited:(NSEvent *)event {
+    self.hovered = NO;
+    self.contentTintColor = self.normalTint;
+    self.needsDisplay = YES;
+}
+- (void)drawRect:(NSRect)dirty {
+    if (self.hovered) {
+        [NSColor.controlAccentColor setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:8 yRadius:8] fill];
+    }
+    [self.cell drawInteriorWithFrame:NSInsetRect(self.bounds, 9, 0) inView:self];
+    if (self.shortcut) {
+        NSDictionary *style = @{
+            NSFontAttributeName : [NSFont systemFontOfSize:13],
+            NSForegroundColorAttributeName : self.hovered ? NSColor.selectedMenuItemTextColor
+                                                          : NSColor.secondaryLabelColor
+        };
+        NSSize size = [self.shortcut sizeWithAttributes:style];
+        [self.shortcut drawAtPoint:NSMakePoint(NSWidth(self.bounds) - size.width - 11,
+                                               floor((NSHeight(self.bounds) - size.height) / 2))
+                    withAttributes:style];
+    }
+}
+@end
+
 // Keep the picker out of NSMenu's modal tracking loop so global shortcuts still arrive.
 @interface RecentTile : NSImageView <NSDraggingSource>
 @property NSURL *file;
 @property(copy) void (^edit)(NSURL *);
 @property(copy) void (^finishDrag)(void);
 @property NSPoint down;
-@property BOOL dragging;
+@property BOOL dragging, hovered;
 @end
 @implementation RecentTile
+- (void)mouseEntered:(NSEvent *)event {
+    self.hovered = YES;
+    self.needsDisplay = YES;
+}
+- (void)mouseExited:(NSEvent *)event {
+    self.hovered = NO;
+    self.needsDisplay = YES;
+}
+- (void)drawRect:(NSRect)dirty {
+    [super drawRect:dirty];
+    if (self.hovered) {
+        NSBezierPath *ring =
+            [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 1.5, 1.5)
+                                            xRadius:5.5
+                                            yRadius:5.5];
+        ring.lineWidth = 3;
+        [NSColor.controlAccentColor setStroke];
+        [ring stroke];
+    }
+}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
     return YES;
 }
@@ -50,9 +119,17 @@
 }
 @end
 
+@interface PanelHint : NSTextField
+@end
+@implementation PanelHint
+- (BOOL)allowsVibrancy {
+    return NO;
+}
+@end
+
 static NSTextField *caption(NSView *parent, NSString *title, NSRect frame, CGFloat size,
                             BOOL bold) {
-    NSTextField *label = [NSTextField labelWithString:title];
+    NSTextField *label = [PanelHint labelWithString:title];
     label.frame = frame;
     label.font = [NSFont systemFontOfSize:size
                                    weight:bold ? NSFontWeightSemibold : NSFontWeightRegular];
@@ -77,5 +154,25 @@ static NSButton *rowButton(NSView *parent, NSString *title, NSString *symbol, NS
     button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
     button.imagePosition = NSImageLeft;
     button.contentTintColor = NSColor.labelColor;
+    return button;
+}
+
+static PanelAction *panelAction(NSView *parent, NSString *title, NSString *symbol, NSRect frame,
+                                id target, SEL action) {
+    PanelAction *button = [[PanelAction alloc] initWithFrame:frame];
+    button.title = title;
+    button.target = target;
+    button.action = action;
+    button.bordered = NO;
+    button.normalTint = symbol ? NSColor.labelColor : NSColor.secondaryLabelColor;
+    button.contentTintColor = button.normalTint;
+    button.font = [NSFont systemFontOfSize:symbol ? 14 : 13 weight:NSFontWeightMedium];
+    if (symbol) {
+        button.alignment = NSTextAlignmentLeft;
+        button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
+        button.imagePosition = NSImageLeft;
+    }
+    trackHover(button);
+    [parent addSubview:button];
     return button;
 }

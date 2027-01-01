@@ -439,14 +439,12 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     NSArray *letters = [self.preferences arrayForKey:@"CaptureKeys"] ?: @[ @"S", @"W", @"G" ];
     for (int i = 0; i < 3; i++) {
         CGFloat y = 274 - i * 32;
-        NSButton *capture = rowButton(v, self.actions[i], symbols[i], NSMakeRect(17, y, 306, 30),
-                                      self, @selector(start:));
+        PanelAction *capture = panelAction(v, self.actions[i], symbols[i],
+                                           NSMakeRect(8, y, 324, 30), self, @selector(start:));
         capture.tag = i;
         if (bindings[i]) {
-            NSString *shortcut = [@"⌥⌘" stringByAppendingString:letters[i]];
-
-            NSTextField *hint = caption(v, shortcut, NSMakeRect(256, y + 5, 65, 19), 13, NO);
-            hint.alignment = NSTextAlignmentRight;
+            capture.shortcut = [@"⌥⌘" stringByAppendingString:letters[i]];
+            capture.accessibilityHelp = capture.shortcut;
         }
     }
     for (NSNumber *y in @[ @205, @80 ]) {
@@ -457,13 +455,10 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     caption(v, @"Recent", NSMakeRect(16, 177, 80, 20), 13, YES);
     caption(v, @"Drag to share · Double-click to edit", NSMakeRect(97, 178, 227, 18), 12, NO)
         .alignment = NSTextAlignmentRight;
-    rowButton(v, @"History", @"clock", NSMakeRect(17, 43, 304, 31), self, @selector(history:));
-    rowButton(v, @"Settings", @"gearshape", NSMakeRect(17, 10, 178, 31), self,
-              @selector(settings:));
-    NSButton *quit =
-        actionButton(v, @"Quit Silicon", NSMakeRect(222, 11, 101, 27), self, @selector(quit:));
-    quit.bordered = NO;
-    quit.contentTintColor = NSColor.secondaryLabelColor;
+    panelAction(v, @"History", @"clock", NSMakeRect(8, 43, 324, 31), self, @selector(history:));
+    panelAction(v, @"Settings", @"gearshape", NSMakeRect(8, 10, 211, 31), self,
+                @selector(settings:));
+    panelAction(v, @"Quit Silicon", nil, NSMakeRect(221, 10, 111, 31), self, @selector(quit:));
     __weak SiliconMenu *weak = self;
     NSEventMask clicks = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown;
     self.outside = [NSEvent addGlobalMonitorForEventsMatchingMask:clicks
@@ -550,6 +545,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         tile.finishDrag = ^{
           [weak dismissPanel];
         };
+        trackHover(tile);
         [strip addSubview:tile];
     }
 }

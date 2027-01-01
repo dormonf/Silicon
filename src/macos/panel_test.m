@@ -66,11 +66,48 @@ int main(void) {
         waitFor(^BOOL {
           return app.strip.subviews.count == 3;
         });
+        NSUInteger actions = 0;
+        NSEvent *enter = [NSEvent enterExitEventWithType:NSEventTypeMouseEntered
+                                                location:NSZeroPoint
+                                           modifierFlags:0
+                                               timestamp:0
+                                            windowNumber:0
+                                                 context:nil
+                                             eventNumber:1
+                                          trackingNumber:1
+                                                userData:NULL];
+        NSEvent *leave = [NSEvent enterExitEventWithType:NSEventTypeMouseExited
+                                                location:NSZeroPoint
+                                           modifierFlags:0
+                                               timestamp:0
+                                            windowNumber:0
+                                                 context:nil
+                                             eventNumber:2
+                                          trackingNumber:1
+                                                userData:NULL];
+        for (NSView *v in app.panel.contentView.subviews) {
+            if (![v isKindOfClass:PanelAction.class])
+                continue;
+            PanelAction *action = (PanelAction *)v;
+            assert(action.trackingAreas.count > 0);
+            [action mouseEntered:enter];
+            assert(action.hovered &&
+                   [action.contentTintColor isEqual:NSColor.selectedMenuItemTextColor]);
+            [action mouseExited:leave];
+            assert(!action.hovered && [action.contentTintColor isEqual:action.normalTint]);
+            actions++;
+        }
+        assert(actions == 6);
         for (int i = 0; i < 3; i++) {
             RecentTile *tile = (RecentTile *)app.strip.subviews[i];
             assert(([tile.file.lastPathComponent
                 isEqual:[NSString stringWithFormat:@"Sample %d.png", 4 - i]]));
+            assert(tile.trackingAreas.count > 0);
+            [tile mouseEntered:enter];
+            assert(tile.hovered);
             NSDraggingItem *drag = tile.dragItem;
+            [tile mouseExited:leave];
+            assert(!tile.hovered);
             assert([(NSURL *)drag.item isEqual:tile.file]);
             [tile mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
                                                location:NSZeroPoint
