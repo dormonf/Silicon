@@ -85,8 +85,7 @@ public static class SiliconTestBounds {
             if (owner != pid || !IsWindowVisible(h)) return true;
             var title = new System.Text.StringBuilder(256);
             GetWindowTextW(h, title, title.Capacity);
-            var bounds = new Bounds();
-            if (title.ToString() != "Silicon" || !GetClientRect(h, ref bounds) ||
+            if (title.ToString() != "Silicon" || !GetClientRect(h, out Bounds bounds) ||
                 bounds.Right < 500 || bounds.Bottom < 300) return true;
             found = h;
             return false;
