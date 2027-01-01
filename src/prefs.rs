@@ -224,9 +224,33 @@ pub fn fresh(home: &Path, legacy: &str) -> Result<String, String> {
     }
     encode(xml, &p)
 }
+
+/// Public packages start with one accessible shortcut and a new library.
+/// Existing Silicon profiles are loaded before this code is reached.
+#[cfg(any(feature = "distribution", test))]
+pub fn distribution(home: &Path) -> Result<String, String> {
+    let mut xml = fresh(home, "")?;
+    set(&mut xml, "WelcomePending", "true");
+    let mut profile = Profile::parse(&xml)?;
+    profile.keys.fill(String::new());
+    profile.keys[0] = "Ctrl+Alt+S".into();
+    encode(xml, &profile)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn public_profile_uses_its_own_library_and_one_shortcut() {
+        let home = Path::new("New & clean");
+        let xml = distribution(home).unwrap();
+        let p = Profile::parse(&xml).unwrap();
+        assert_eq!(p.folder, home.join("Pictures").join("Silicon"));
+        assert_eq!(p.keys[0], "Ctrl+Alt+S");
+        assert!(p.keys[1..].iter().all(String::is_empty));
+        assert_eq!(strings(&xml, "Workspaces").len(), 1);
+        assert!(!xml.contains("Screenpresso"));
+    }
     #[test]
     fn settings_preserve_unknown_and_empty_shortcuts() {
         let mut xml = fresh(Path::new("Test & labs"), "").unwrap();

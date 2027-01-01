@@ -178,13 +178,41 @@ fn check(
     };
     let dpi = dpi_at(center);
     let dip = |n| n * dpi / 96;
-    // Above column headings and the formula bar, below the caption.
-    let toolbar = POINT {
+    let excel = window_class(root) == "XLMAIN";
+    let mut toolbar = POINT {
         x: center.x,
         y: (cells.y - dip(72)).max(outer.y + dip(40)),
     };
-    let mut selected = Vec::new();
-    for (case, point) in [("grid", center), ("toolbar", toolbar)] {
+    let mut probes = vec![("grid", center)];
+    if excel {
+        // Viewer notices can shift the worksheet. Locate the wide native
+        // ribbon above the formula bar rather than probing the notice.
+        let ribbon = (outer.y + dip(72)..cells.y - dip(32))
+            .step_by(8)
+            .find_map(|y| {
+                let hwnd = unsafe { WindowFromPoint(POINT { x: center.x, y }) };
+                let mut r = RECT::default();
+                if window_class(hwnd) != "NetUIHWND"
+                    || unsafe { GetAncestor(hwnd, GA_ROOT) } != root
+                    || unsafe { GetWindowRect(hwnd, &mut r) } == 0
+                {
+                    return None;
+                }
+                let r = Rect::from_win(r).intersection(outer);
+                (r.w >= outer.w / 2 && r.h >= dip(50) && r.bottom() <= cells.y).then_some(r)
+            })
+            .ok_or("Excel ribbon not visible")?;
+        toolbar.y = ribbon.bottom() - dip(14);
+        probes.push((
+            "grid offset",
+            POINT {
+                x: cells.x + cells.w / 4,
+                y: cells.y + 3 * cells.h / 4,
+            },
+        ));
+    }
+    probes.push(("toolbar", toolbar));
+    for (case, point) in probes {
         let child = unsafe { WindowFromPoint(point) };
         if targets.window_at(point) != Some((root, outer))
             || unsafe { GetAncestor(child, GA_ROOT) } != root
@@ -215,41 +243,57 @@ fn check(
             hover.poll(view);
         }
         let settled = hover.select(targets, frozen, view, false, false);
-        if window_class(root) == "XLMAIN" {
+        if excel {
             let whole = hover.select(targets, frozen, view, true, false);
             if whole != (outer, "WINDOW") {
                 return Err(format!(
                     "Shift on {case} selected {whole:?}, expected {outer:?}"
                 ));
             }
+            hover.cycle(false);
+            let next = hover.select(targets, frozen, view, false, false);
+            hover.cycle(true);
+            let back = hover.select(targets, frozen, view, true, false);
+            if next.0 == settled.0 || back.0 != settled.0 {
+                return Err(format!(
+                    "{case} cycle: {settled:?} Tab={next:?} Shift+Tab={back:?}"
+                ));
+            }
+            println!("Excel {case} Shift={whole:?} Tab={next:?} Shift+Tab={back:?}");
         }
         println!(
             "{case} point=({}, {}) dpi={dpi} child={} first={first:?} settled={settled:?} scrollable={} UIA={:?}",
             point.x, point.y, window_class(child), hover.scroll_target(settled.0), hover.uia_hits()
         );
-        selected.push(settled);
+        for (stage, (area, role)) in [("initial", first), ("settled", settled)] {
+            if !excel && stage == "initial" {
+                continue;
+            }
+            // A worksheet can include headers, sheet tabs and scrollbars.
+            let valid = if case == "toolbar" {
+                !area.contains(center)
+                    && (!excel || (area.bottom() <= cells.y && area.w >= dip(80)))
+            } else {
+                area.grow(dip(5)).covers(cells)
+                    && !area.contains(toolbar)
+                    && area.y >= cells.y - dip(42)
+                    && area.x >= cells.x - dip(64)
+                    && area.right() <= cells.right() + dip(40)
+                    && area.bottom() <= cells.bottom() + dip(55)
+                    && !matches!(role, "WINDOW" | "DISPLAY" | "TOOLBAR" | "TITLE")
+            };
+            if !valid || !area.contains(point) || !outer.covers(area) {
+                return Err(format!(
+                    "{case} {stage} mismatch: cells={cells:?}, selection={role} {area:?}"
+                ));
+            }
+        }
     }
-    let (area, role) = selected[0];
-    let (bar, _) = selected[1];
-    // Permit row and column headers, sheet tabs and scrollbars, but never
-    // accept an individual cell, the ribbon, or the entire window as a grid.
-    if !outer.covers(area)
-        || !area.grow(dip(5)).covers(cells)
-        || area.contains(toolbar)
-        || area.y < cells.y - dip(42)
-        || area.x < cells.x - dip(64)
-        || area.right() > cells.right() + dip(40)
-        || area.bottom() > cells.bottom() + dip(55)
-        || matches!(role, "WINDOW" | "DISPLAY" | "TOOLBAR" | "TITLE")
+    if excel
+        && (window_bounds(root, targets.screen) != Some(outer)
+            || grid(&Surface::freeze(outer)?, outer) != Some(cells))
     {
-        return Err(format!(
-            "grid mismatch: cells={cells:?}, selection={role} {area:?}"
-        ));
-    }
-    if !bar.contains(toolbar) || !outer.covers(bar) || bar.contains(center) {
-        return Err(format!(
-            "toolbar mismatch: cells={cells:?}, selection={bar:?}"
-        ));
+        return Err("Excel layout changed during the probes".into());
     }
     Ok(())
 }

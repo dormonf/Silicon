@@ -4,6 +4,10 @@ version = "1.0.0"
 edition = "2021"
 description = "Native Windows screenshot, clipboard and recording launcher"
 publish = false
+
+[features]
+# Published installers start clean. The migration build keeps its original behavior.
+distribution = []
 build = "build.rs"
 
 [[bin]]

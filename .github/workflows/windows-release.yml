@@ -1,0 +1,51 @@
+name: Windows release candidate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 50
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: silicon-dist-x64-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+      - name: Compile Windows x64 release
+        run: |
+          rustc -Vv
+          cargo build --bins --locked --release --features distribution
+      - uses: actions/cache/save@v6
+        if: ${{ success() && steps.cache.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Test release build and import mappings on synthetic profiles
+        run: cargo test --locked --release --features distribution -- --test-threads=1
+      - name: Package Windows installer and ZIP
+        run: ./.github/package.ps1
+      - name: Verify clean install, first launch, capture and removal
+        timeout-minutes: 4
+        run: ./.github/check-install.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: silicon-windows-x64
+          path: |
+            dist/Silicon-Windows-x64.msi
+            dist/Silicon-Windows-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

@@ -28,6 +28,7 @@ enum Page {
 
 pub struct Settings {
     page: Page,
+    picker: Option<welcome::Picker>,
     profile: Profile,
     initial_folder: String,
     destination: String,
@@ -59,6 +60,7 @@ impl Settings {
             .collect();
         Ok(Self {
             page: Page::Capture,
+            picker: None,
             profile,
             initial_folder: destination.clone(),
             destination,
@@ -130,6 +132,20 @@ impl Settings {
     }
 
     pub fn ui(&mut self, ctx: &egui::Context) -> bool {
+        if let Some(picker) = &mut self.picker {
+            if let Some(choice) = picker.ui(ctx, false) {
+                match welcome::merge(&self.profile, &choice) {
+                    Ok(keys) => {
+                        self.profile.keys = keys;
+                        self.picker = None;
+                        self.error.clear();
+                        ctx.request_repaint();
+                    }
+                    Err(e) => picker.error = e,
+                }
+            }
+            return false;
+        }
         let mut close = false;
         if self.listening.is_some() {
             self.read_shortcut(ctx);
@@ -444,7 +460,21 @@ impl Settings {
     }
 
     fn shortcuts(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "Global shortcuts");
+        ui.horizontal(|ui| {
+            heading(ui, "Global shortcuts");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        self.listening.is_none(),
+                        egui::Button::new("Import shortcuts…"),
+                    )
+                    .clicked()
+                {
+                    self.typed = None;
+                    self.picker = Some(welcome::Picker::new());
+                }
+            });
+        });
         note(ui, "Click a shortcut and press the keys together. Use Type for combinations Windows intercepts, such as Win+Shift+PrintScreen.");
         if !self.conflicts.is_empty() {
             ui.colored_label(

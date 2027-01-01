@@ -109,7 +109,7 @@ fn studio(action: &str) -> Result<(), String> {
     if signal(action) {
         return Ok(());
     }
-    if matches!(action, "video" | "record" | "ocr" | "barcode") {
+    if matches!(action, "video" | "record") {
         hide_studio();
     }
     Command::new(studio_path()?)
@@ -195,62 +195,50 @@ fn finish(hwnd: HWND, dir: &Path, p: &Profile, frame: Frame) -> Status {
 }
 fn take(hwnd: HWND, dir: &Path, action: &str) -> Status {
     let p = Profile::load(dir)?;
-    let hidden = hide_studio();
-    let do_capture = || -> Status {
-        if action == "delay" {
-            thread::sleep(Duration::from_secs(p.delay as u64))
-        }
-        let direct = match action {
-            "all" => Some(capture::desktop()),
-            "window" => Some(capture::active_window()),
-            "monitor" => Some(capture::monitor()),
-            "repeat" if capture::visible(p.last) => Some(p.last),
-            _ => None,
-        };
-        let mut auto_scroll = action == "scroll";
-        let mut frame = if let Some(rect) = direct {
-            capture::grab(rect, p.cursor)?
-        } else {
-            let selection = if matches!(action, "region" | "alternate" | "delay" | "repeat") {
-                capture::pick_screenshot(p.cursor)
-            } else {
-                capture::pick(p.cursor, action == "color")
-            }?;
-            let Some(result) = selection else {
-                if hidden {
-                    studio("workspace")?;
-                }
-                return Ok(None);
-            };
-            if let Some(color) = result.color {
-                clipboard::text(hwnd, &color)?;
-                return Ok(None);
-            }
-            auto_scroll |= result.auto_scroll;
-            result.frame
-        };
-        let rect = frame.rect;
-        if auto_scroll || matches!(action, "manual" | "horizontal") {
-            drop(frame);
-            let Some(stitched) = scroll::scroll(rect, !auto_scroll, action == "horizontal")? else {
-                if hidden {
-                    studio("workspace")?;
-                }
-                return Ok(None);
-            };
-            frame = stitched;
-        }
-        let result = finish(hwnd, dir, &p, frame);
-        if result.is_ok() {
-            if let Err(e) = output::remember(dir, rect) {
-                log(dir, &e);
-            }
-        }
-        result
+    // Freeze the actual desktop. Hiding the workspace before BitBlt also
+    // captures the Windows fade animation and its partially transparent frame.
+    if action == "delay" {
+        thread::sleep(Duration::from_secs(p.delay as u64))
+    }
+    let direct = match action {
+        "all" => Some(capture::desktop()),
+        "window" => Some(capture::active_window()),
+        "monitor" => Some(capture::monitor()),
+        "repeat" if capture::visible(p.last) => Some(p.last),
+        _ => None,
     };
-    let result = do_capture();
-    if result.is_err() && hidden {
-        let _ = studio("workspace");
+    let mut auto_scroll = action == "scroll";
+    let mut frame = if let Some(rect) = direct {
+        capture::grab(rect, p.cursor)?
+    } else {
+        let selection = if matches!(action, "region" | "alternate" | "delay" | "repeat") {
+            capture::pick_screenshot(p.cursor)
+        } else {
+            capture::pick(p.cursor, action == "color")
+        }?;
+        let Some(result) = selection else {
+            return Ok(None);
+        };
+        if let Some(color) = result.color {
+            clipboard::text(hwnd, &color)?;
+            return Ok(None);
+        }
+        auto_scroll |= result.auto_scroll;
+        result.frame
+    };
+    let rect = frame.rect;
+    if auto_scroll || matches!(action, "manual" | "horizontal") {
+        drop(frame);
+        let Some(stitched) = scroll::scroll(rect, !auto_scroll, action == "horizontal")? else {
+            return Ok(None);
+        };
+        frame = stitched;
+    }
+    let result = finish(hwnd, dir, &p, frame);
+    if result.is_ok() {
+        if let Err(e) = output::remember(dir, rect) {
+            log(dir, &e);
+        }
     }
     result
 }

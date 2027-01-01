@@ -1,10 +1,18 @@
 # Silicon for Windows
 
+**[Download the Windows x64 installer](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.msi)** · [ZIP](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.zip) · [Release notes and checksums](https://github.com/dormonf/Silicon/releases/latest)
+
+Run the MSI and open **Silicon** from Start. For the ZIP, extract all files together and launch **Silicon.exe**. These packages are unsigned. They do not change Windows startup or close another capture tool.
+
+On a new profile, press **Ctrl+Alt+S** to capture a region. The first launch offers to review shortcuts from Screenpresso, ShareX and Greenshot in standard local folders. Select **Review shortcuts** to read a configuration, check the actions to copy and choose **Import selected**. You can also keep the defaults and return to **Settings → Shortcuts → Import shortcuts** later. Unsupported actions, including numeric ShareX job IDs, are skipped. Only shortcuts are copied. If another tool still holds a key, exit that tool or reassign the shortcut.
+
+New installations save to **Pictures\\Silicon** and reuse any existing Silicon profile. Right-click the tray icon and choose **Quit Silicon** to exit. Uninstall through Windows Settings or delete the extracted ZIP folder. Captures, settings and projects are preserved.
+
 Silicon is a local screenshot and recording utility. Both the tray app and the on-demand Studio application are written in Rust. The interface uses white, charcoal and orange. Windows supplies accessibility, OCR, speech and sharing services. Recording and conversion use the external FFmpeg tools.
 
 ## Select regions across applications
 
-Press **F24** and move over the area you want. The outline previews exactly what a click will capture. Hold the pointer briefly to let the app report nested regions. The lens shows the type of target and how many choices are available.
+Press your capture shortcut and move over the area you want. The outline previews exactly what a click will capture. Hold the pointer briefly to let the app report nested regions. The lens shows the type of target and how many choices are available. The workspace stays visible during screenshots. Move it aside if you want to capture what's behind it.
 
 | Pointer location | Expected selection |
 | --- | --- |
@@ -26,7 +34,9 @@ Silicon combines native Windows child rectangles, UI Automation roles, scrollabi
 
 The hover and click behavior follows Screenpresso's [all-in-one capture instructions](https://www.screenpresso.com/docs/ScreenpressoHelp.pdf#page=15) and its [description of title-bar selection](https://www.screenpresso.com/releases/screenpresso-2-1-10/). Silicon uses its own hit testing and ranking. The references describe the interaction without publishing the underlying algorithm.
 
-## Shortcuts in the reviewed profile
+## Shortcuts in the optional F24 migration profile
+
+These bindings apply to the original migration build. The public installer and ZIP start with only **Ctrl+Alt+S** assigned to Region or window. The same binding stops a recording.
 
 | Shortcut | Action |
 | --- | --- |

@@ -22,8 +22,10 @@ use windows_sys::Win32::{
 mod recognition;
 use recognition::{barcode, ocr, ocr_boxes};
 mod editor;
+mod import;
 mod media;
 mod settings;
+mod welcome;
 mod workspace;
 const ORANGE: Color32 = Color32::from_rgb(255, 100, 13);
 const INK: Color32 = Color32::from_rgb(24, 27, 32);
@@ -308,6 +310,7 @@ enum Mode {
 }
 struct Studio {
     mode: Mode,
+    welcome: Option<welcome::Picker>,
     flag: Option<Event>,
     action: Option<Event>,
     hide: Option<Event>,
@@ -354,6 +357,22 @@ impl eframe::App for Studio {
         }
         if self.action.is_some() || self.stop.is_some() {
             ctx.request_repaint_after(Duration::from_millis(85));
+        }
+        if let Some(picker) = &mut self.welcome {
+            if let Some(choice) = picker.ui(ctx, true) {
+                match welcome::finish(choice) {
+                    Ok(()) => {
+                        self.welcome = None;
+                        send_to_host(63);
+                        if let Mode::Workspace(w) = &mut self.mode {
+                            w.reload_settings(ctx);
+                        }
+                        ctx.request_repaint();
+                    }
+                    Err(e) => picker.error = e,
+                }
+            }
+            return;
         }
         let close = match &mut self.mode {
             Mode::Workspace(w) => {
@@ -493,13 +512,18 @@ pub fn run() -> Result<(), String> {
     let dir = profile::data_dir()?;
     if !dir.join("Settings.xml").exists() {
         let home = PathBuf::from(std::env::var_os("USERPROFILE").ok_or("Missing user profile")?);
+        #[cfg(not(feature = "distribution"))]
         let legacy = std::env::var_os("APPDATA")
             .and_then(|d| {
                 fs::read_to_string(PathBuf::from(d).join(r"Learnpulse\Screenpresso\settings.xml"))
                     .ok()
             })
             .unwrap_or_default();
-        prefs::replace(&dir, &prefs::fresh(&home, &legacy)?)?;
+        #[cfg(not(feature = "distribution"))]
+        let initial = prefs::fresh(&home, &legacy)?;
+        #[cfg(feature = "distribution")]
+        let initial = prefs::distribution(&home)?;
+        prefs::replace(&dir, &initial)?;
     }
     if arg == "init" {
         return Ok(());
@@ -655,6 +679,9 @@ pub fn run() -> Result<(), String> {
         persist_window: false,
         ..Default::default()
     };
+    let welcome = (matches!(&mode, Mode::Workspace(_))
+        && prefs::get(&xml(), "WelcomePending") == "true")
+        .then(welcome::Picker::new);
     eframe::run_native(
         title,
         opts,
@@ -662,6 +689,7 @@ pub fn run() -> Result<(), String> {
             skin(&cc.egui_ctx);
             Ok(Box::new(Studio {
                 mode,
+                welcome,
                 flag,
                 action: focus,
                 hide,

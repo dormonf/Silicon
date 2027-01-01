@@ -1,0 +1,37 @@
+SILICON   /   WINDOWS x64
+
+Installed with the MSI? Open Silicon from the Start menu.
+Using the ZIP? Extract everything first and run Silicon.exe. Keep
+Silicon.Studio.exe beside it. Neither version starts with Windows.
+
+01   Choose shortcuts
+
+On a new profile, use Ctrl + Alt + S to select a region. You can review
+compatible shortcuts from a detected capture tool and choose which to
+copy. Only the selected shortcuts are applied. Silicon leaves the other
+program running. Exit that program if it still owns a shortcut.
+You can come back to this under Settings > Shortcuts > Import shortcuts.
+
+02   Take a screenshot
+
+Hover to preview an area. Click the outline or drag a custom rectangle.
+Use Tab and Shift + Tab to cycle regions. Hold Shift for the whole window
+or Ctrl for the display. Esc cancels. Move Silicon out of the way first
+if you don't want it in your screenshot.
+
+New profiles save PNGs under Pictures\Silicon and copy to the clipboard.
+Click the tray icon to browse captures. Double-click an image to edit.
+To close the app completely, right-click the tray icon and choose Quit.
+
+03   Optional tools
+
+Video requires FFmpeg and FFprobe on PATH. Android capture requires ADB.
+Windows OCR needs the relevant language pack. None are bundled here.
+
+04   Remove
+
+Quit Silicon. Uninstall the MSI through Windows Settings > Apps, or
+delete the extracted ZIP folder. Your screenshots and the settings and
+editable projects in %LOCALAPPDATA%\Silicon are kept.
+
+https://github.com/dormonf/Silicon

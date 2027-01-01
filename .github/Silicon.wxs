@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" UpgradeCode="876559BF-4415-46ED-B488-D6DD68AF9B75"
+           Name="Silicon" Manufacturer="dormonf" Language="1033" Version="$(var.ProductVersion)">
+    <Package InstallerVersion="500" InstallScope="perUser" InstallPrivileges="limited" Compressed="yes" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Silicon is installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="Silicon.ico" SourceFile="assets\Silicon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Silicon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/dormonf/Silicon" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+          <Directory Id="INSTALLFOLDER" Name="Silicon Capture">
+            <Component Id="SiliconPackage" Guid="9C9FC4AA-8870-431D-8948-C5741F5FCC3F" Win64="yes">
+              <File Id="Tray" Source="build\package\Silicon.exe" />
+              <File Id="Studio" Source="build\package\Silicon.Studio.exe" />
+              <File Id="Guide" Source="build\package\Start here.txt" />
+              <File Id="Notices" Source="build\package\THIRD-PARTY-NOTICES.txt" />
+              <Shortcut Id="SiliconStart" Directory="ProgramMenuFolder" Name="Silicon"
+                        Target="[#Tray]" WorkingDirectory="INSTALLFOLDER" Icon="Silicon.ico" />
+              <RegistryValue Root="HKCU" Key="Software\dormonf\Silicon" Name="Version"
+                             Type="string" Value="[ProductVersion]" KeyPath="yes" />
+              <RemoveFolder Id="RemoveApp" Directory="INSTALLFOLDER" On="uninstall" />
+            </Component>
+          </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+    <Feature Id="Main" Title="Silicon" Level="1">
+      <ComponentRef Id="SiliconPackage" />
+    </Feature>
+  </Product>
+</Wix>
