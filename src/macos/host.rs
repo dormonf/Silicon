@@ -20,7 +20,8 @@ fn flags(mode: i32) -> Option<&'static [&'static str]> {
     }
 }
 
-// Called on a background queue with a fresh UUID path owned by the caller.
+// Called on a background queue with an unused path owned by the caller. The system tool plays
+// the capture sound, following the sound effects setting in macOS.
 #[no_mangle]
 unsafe extern "C" fn silicon_capture(mode: i32, destination: *const c_char) -> i32 {
     let Ok(name) = CStr::from_ptr(destination).to_str() else {
@@ -41,7 +42,7 @@ fn capture(mode: i32, path: &Path, mut command: Command) -> i32 {
         path,
         |staging| {
             command
-                .args(["-x", "-t", "png"])
+                .args(["-t", "png"])
                 .args(args)
                 .arg(staging)
                 .status()

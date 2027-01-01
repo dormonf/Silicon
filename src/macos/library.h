@@ -97,3 +97,30 @@ static NSArray<NSURL *> *libraryFiles(NSURL *folder, NSError **error) {
       return order == NSOrderedSame ? [a.lastPathComponent compare:b.lastPathComponent] : order;
     }];
 }
+// Time-day-month-year. macOS reserves the colon, so the time uses dots.
+static inline NSURL *freshFile(NSURL *folder, NSDate *date) {
+    NSDateFormatter *format = [NSDateFormatter new];
+    format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    format.dateFormat = @"HH.mm.ss-dd-MM-yyyy";
+    NSString *name = [format stringFromDate:date];
+    NSURL *url = [folder URLByAppendingPathComponent:[name stringByAppendingString:@".png"]];
+    for (int i = 2; [NSFileManager.defaultManager fileExistsAtPath:url.path]; i++)
+        url = [folder
+            URLByAppendingPathComponent:[NSString stringWithFormat:@"%@ (%d).png", name, i]];
+    return url;
+}
+static inline BOOL isDeleteKey(NSEvent *event) {
+    unichar key = event.characters.length ? [event.characters characterAtIndex:0] : 0;
+    return key == NSDeleteCharacter || key == NSDeleteFunctionKey;
+}
+@interface LibraryTable : NSTableView
+@property(copy) void (^onDelete)(void);
+@end
+@implementation LibraryTable
+- (void)keyDown:(NSEvent *)event {
+    if (self.onDelete && isDeleteKey(event))
+        self.onDelete();
+    else
+        [super keyDown:event];
+}
+@end

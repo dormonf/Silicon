@@ -4,8 +4,6 @@
 typedef struct {
     int kind, x, y, u, v;
 } Shape;
-extern void silicon_render(const char *, const Shape *, size_t,
-                           void (*)(const unsigned char *, size_t));
 extern void silicon_render_pixels(const unsigned char *, uint32_t, uint32_t, const Shape *, size_t,
                                   void (*)(const unsigned char *, size_t));
 // Synchronous callback on the main thread.
@@ -15,10 +13,9 @@ static void receive(const unsigned char *bytes, size_t count) {
 }
 #import "library.h"
 
-// Decode photos upright at full size. Studio draws and exports these same pixels, so annotations
-// stay aligned. Returns NULL for an ordinary PNG, which the Rust renderer reads from disk. It picks
-// a decoder by file extension and ignores orientation, so other PNGs are decoded here too.
-static CGImageRef copyPhoto(NSURL *url, BOOL *png) CF_RETURNS_RETAINED {
+// Decode upright at full size. Studio draws and exports these same pixels, so annotations stay
+// aligned. An ordinary PNG is upright and correctly named, and can be saved in place.
+static CGImageRef copyUpright(NSURL *url, BOOL *png) CF_RETURNS_RETAINED {
     CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
     CGImageRef image = NULL;
     size_t index = src ? CGImageSourceGetPrimaryImageIndex(src) : 0;
@@ -27,24 +24,29 @@ static CGImageRef copyPhoto(NSURL *url, BOOL *png) CF_RETURNS_RETAINED {
     *png = src && CFEqual(CGImageSourceGetType(src) ?: CFSTR(""), CFSTR("public.png")) &&
            [url.pathExtension.lowercaseString isEqual:@"png"] &&
            [info[(id)kCGImagePropertyOrientation] intValue] <= 1;
-    if (src && !*png) {
+    if (src) {
         long long w = [info[(id)kCGImagePropertyPixelWidth] longLongValue],
                   h = [info[(id)kCGImagePropertyPixelHeight] longLongValue];
         // Match the renderer's limits before allocating.
         if (w > 0 && h > 0 && w <= 65535 && h <= 65535 && w * h <= 100000000)
-            image = CGImageSourceCreateThumbnailAtIndex(src, index, (__bridge CFDictionaryRef) @{
-                (id)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
-                (id)kCGImageSourceCreateThumbnailWithTransform : @YES,
-                (id)kCGImageSourceShouldCacheImmediately : @YES,
-                (id)kCGImageSourceThumbnailMaxPixelSize : @(MAX(w, h))
-            });
+            image = *png ? CGImageSourceCreateImageAtIndex(
+                               src, index,
+                               (__bridge CFDictionaryRef)
+                                   @{(id)kCGImageSourceShouldCacheImmediately : @YES})
+                         : CGImageSourceCreateThumbnailAtIndex(
+                               src, index, (__bridge CFDictionaryRef) @{
+                                   (id)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
+                                   (id)kCGImageSourceCreateThumbnailWithTransform : @YES,
+                                   (id)kCGImageSourceShouldCacheImmediately : @YES,
+                                   (id)kCGImageSourceThumbnailMaxPixelSize : @(MAX(w, h))
+                               });
     }
     if (src)
         CFRelease(src);
     return image;
 }
-// The exported PNG carries no profile, so convert wide color to sRGB first.
-static void renderPhoto(CGImageRef image, NSData *marks) {
+// The exported PNG carries no profile, so convert display and wide color to sRGB first.
+static void render(CGImageRef image, NSData *marks) {
     size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
     NSMutableData *pixels = [NSMutableData dataWithLength:w * h * 4];
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -160,58 +162,138 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
 }
 @end
 
+// Pictures only. The file name is available to assistive technology.
+@interface GridItem : NSCollectionViewItem
+@end
+@implementation GridItem
+- (void)loadView {
+    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 160, 160)];
+    box.wantsLayer = YES;
+    box.layer.cornerRadius = 8;
+    ThumbnailView *picture =
+        [[ThumbnailView alloc] initWithFrame:NSInsetRect(box.bounds, 8, 8)];
+    picture.imageScaling = NSImageScaleProportionallyUpOrDown;
+    picture.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [picture unregisterDraggedTypes];
+    [box addSubview:picture];
+    self.imageView = picture;
+    self.view = box;
+    [self highlight];
+}
+- (void)setSelected:(BOOL)selected {
+    [super setSelected:selected];
+    [self highlight];
+}
+- (void)highlight {
+    self.view.layer.borderWidth = self.selected ? 3 : 0;
+    self.view.layer.borderColor = NSColor.controlAccentColor.CGColor;
+    self.view.layer.backgroundColor =
+        [NSColor.labelColor colorWithAlphaComponent:self.selected ? .14 : .05].CGColor;
+}
+@end
+@interface LibraryGrid : NSCollectionView
+@property(copy) void (^onDelete)(void);
+@end
+@implementation LibraryGrid
+- (void)keyDown:(NSEvent *)event {
+    if (isDeleteKey(event))
+        self.onDelete();
+    else
+        [super keyDown:event];
+}
+@end
+
 @interface Studio
-    : NSObject <NSApplicationDelegate, NSTableViewDelegate, NSTableViewDataSource, NSWindowDelegate>
+    : NSObject <NSApplicationDelegate, NSTableViewDelegate, NSTableViewDataSource, NSWindowDelegate,
+                NSCollectionViewDataSource, NSCollectionViewDelegate>
 @property NSWindow *window;
-@property NSTableView *table;
+@property LibraryTable *table;
+@property LibraryGrid *grid;
+@property NSScrollView *sidebar, *gridScroll;
+@property NSStackView *bar;
+@property NSSegmentedControl *layout;
+@property NSArray<NSView *> *editorViews;
 @property Canvas *canvas;
 @property NSURL *folder, *current;
 @property NSArray<NSURL *> *files;
 @property NSTextField *status;
-@property NSButton *pinButton;
+@property NSButton *pinButton, *saveButton, *selectAll;
 @property dispatch_source_t watcher;
 @property BOOL refreshing;
-@property NSDate *loaded;
+@property NSDate *loaded, *noted;
+// The annotations already written to the open file. Undo still works after saving.
+@property NSData *saved;
+// The fixture replaces these so it never opens a dialog or uses the real Trash.
+@property(copy) NSModalResponse (^ask)(NSAlert *);
+@property(copy) BOOL (^trash)(NSURL *, NSError **);
 @property BOOL isPNG;
 @end
 @implementation Studio
+- (void)note:(NSString *)text {
+    self.status.stringValue = text;
+    self.noted = NSDate.date;
+}
+- (BOOL)held {
+    return self.canvas.marks.length || self.saved.length;
+}
+- (BOOL)dirty {
+    return self.held && ![self.canvas.marks isEqual:self.saved ?: NSData.data];
+}
 - (void)refresh {
     NSError *error = nil;
+    NSSet *chosen = [NSSet setWithArray:self.gridSelection];
     self.files = libraryFiles(self.folder, &error);
     self.refreshing = YES;
     [self.table reloadData];
+    [self.grid reloadData];
+    NSMutableSet *paths = [NSMutableSet set];
+    [self.files enumerateObjectsUsingBlock:^(NSURL *url, NSUInteger i, BOOL *stop) {
+      if ([chosen containsObject:url])
+          [paths addObject:[NSIndexPath indexPathForItem:i inSection:0]];
+    }];
+    self.grid.selectionIndexPaths = paths;
     NSInteger row = self.current ? [self.files indexOfObject:self.current] : NSNotFound;
-    if (row == NSNotFound && !self.canvas.marks.length && self.files.count)
+    if (row == NSNotFound && !self.held && self.files.count)
         row = 0;
     if (row != NSNotFound) {
         [self.table selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
-        if (!self.canvas.marks.length)
+        if (!self.held)
             [self load:self.files[row]];
-    } else if (!self.canvas.marks.length) {
+    } else if (!self.held) {
         self.current = nil;
-        self.pinButton.enabled = NO;
+        self.pinButton.enabled = self.saveButton.enabled = NO;
+        self.window.title = @"Silicon Studio";
         self.canvas.image = nil;
         self.canvas.needsDisplay = YES;
     }
     self.refreshing = NO;
+    if (error)
+        [self note:error.localizedDescription];
+    else if (!self.noted || self.noted.timeIntervalSinceNow < -3)
+        [self summarize];
+}
+- (void)summarize {
+    NSUInteger picked = self.grid.selectionIndexPaths.count;
     self.status.stringValue =
-        error.localizedDescription
-            ?: [NSString stringWithFormat:@"%lu screenshots   •   Drag a thumbnail to share",
-                                          self.files.count];
+        !self.gridScroll.hidden && picked
+            ? [NSString stringWithFormat:@"%lu of %lu selected   •   Drag to share", picked,
+                                         self.files.count]
+            : [NSString stringWithFormat:@"%lu screenshots   •   Drag a thumbnail to share",
+                                         self.files.count];
 }
 - (void)load:(NSURL *)url {
     BOOL png = NO;
     NSImage *image = nil;
-    CGImageRef photo = copyPhoto(url, &png);
-    if (photo) {
-        image = [[NSImage alloc] initWithCGImage:photo size:NSZeroSize];
-        CGImageRelease(photo);
-    } else if (png) {
-        image = [[NSImage alloc] initWithContentsOfURL:url];
-        NSImageRep *rep = image.representations.firstObject;
-        image.size = NSMakeSize(rep.pixelsWide, rep.pixelsHigh);
+    CGImageRef pixels = copyUpright(url, &png);
+    if (pixels) {
+        image = [[NSImage alloc] initWithCGImage:pixels size:NSZeroSize];
+        CGImageRelease(pixels);
     }
     self.isPNG = png;
+    self.saved = nil;
+    self.saveButton.enabled = image && png;
+    self.saveButton.toolTip = png ? @"Save your changes to this screenshot (⌘S)"
+                                  : @"Photos keep their original. Use Save Copy.";
     self.canvas.image = image;
     self.canvas.marks = [NSMutableData data];
     self.canvas.drawing = NO;
@@ -222,7 +304,7 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
                       .fileModificationDate;
     self.window.title = url.lastPathComponent;
     if (!image)
-        self.status.stringValue = @"Cannot open this image.";
+        [self note:@"Cannot open this image."];
 }
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)t {
     return self.files.count;
@@ -240,20 +322,28 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
 - (id<NSPasteboardWriting>)tableView:(NSTableView *)t pasteboardWriterForRow:(NSInteger)row {
     return self.files[row];
 }
-- (BOOL)discard {
-    if (!self.canvas.marks.length)
+// Returns NO to stay on the current image.
+- (BOOL)resolveEdits {
+    if (!self.dirty)
         return YES;
     NSAlert *a = [NSAlert new];
-    a.messageText = @"Discard unsaved annotations?";
-    [a addButtonWithTitle:@"Keep Editing"];
-    [a addButtonWithTitle:@"Discard"];
-    return [a runModal] == NSAlertSecondButtonReturn;
+    a.messageText =
+        [NSString stringWithFormat:@"Save your changes to “%@”?", self.current.lastPathComponent];
+    if (!self.isPNG)
+        a.informativeText = @"The original photo stays as it is. Your edits go into a new copy.";
+    [a addButtonWithTitle:self.isPNG ? @"Save" : @"Save Copy"];
+    [a addButtonWithTitle:@"Cancel"];
+    [a addButtonWithTitle:@"Don’t Save"];
+    NSModalResponse answer = self.ask(a);
+    if (answer == NSAlertFirstButtonReturn)
+        return self.isPNG ? [self writeInPlace] : [self writeCopy] != nil;
+    return answer == NSAlertThirdButtonReturn;
 }
 - (BOOL)windowShouldClose:(NSWindow *)w {
-    return [self discard];
+    return [self resolveEdits];
 }
 - (BOOL)tableView:(NSTableView *)t shouldSelectRow:(NSInteger)row {
-    return self.refreshing || [self.current isEqual:self.files[row]] || [self discard];
+    return self.refreshing || [self.current isEqual:self.files[row]] || [self resolveEdits];
 }
 - (void)tableViewSelectionDidChange:(NSNotification *)n {
     NSInteger row = self.table.selectedRow;
@@ -270,27 +360,23 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
         self.canvas.needsDisplay = YES;
     }
 }
+- (BOOL)unchangedOnDisk {
+    NSDate *date = [NSFileManager.defaultManager attributesOfItemAtPath:self.current.path error:nil]
+                       .fileModificationDate;
+    return date && [date isEqual:self.loaded];
+}
 - (NSData *)png {
     if (!self.canvas.image)
         return nil;
-    NSDate *date = [NSFileManager.defaultManager attributesOfItemAtPath:self.current.path error:nil]
-                       .fileModificationDate;
-    if (![date isEqual:self.loaded]) {
-        self.status.stringValue = @"Source changed. Reopen it before exporting.";
-        return nil;
-    }
-    if (!self.isPNG)
-        renderPhoto([self.canvas.image CGImageForProposedRect:NULL context:nil hints:nil],
-                    self.canvas.marks);
-    else if (!self.canvas.marks.length)
+    // An untouched screenshot keeps its exact file contents.
+    if (self.isPNG && !self.held && self.unchangedOnDisk)
         return [NSData dataWithContentsOfURL:self.current];
-    else
-        silicon_render(self.current.fileSystemRepresentation, self.canvas.marks.bytes,
-                       self.canvas.marks.length / sizeof(Shape), receive);
+    render([self.canvas.image CGImageForProposedRect:NULL context:nil hints:nil],
+           self.canvas.marks);
     NSData *result = output;
     output = nil;
     if (!result)
-        self.status.stringValue = @"Could not render this image.";
+        [self note:@"Could not render this image."];
     return result;
 }
 - (void)copyImage:(id)sender {
@@ -299,8 +385,7 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
         return;
     NSPasteboard *p = NSPasteboard.generalPasteboard;
     [p clearContents];
-    self.status.stringValue =
-        [p setData:data forType:NSPasteboardTypePNG] ? @"Copied PNG" : @"Copy failed";
+    [self note:[p setData:data forType:NSPasteboardTypePNG] ? @"Copied PNG" : @"Copy failed"];
 }
 - (void)updatePin {
     CaptureMarker m;
@@ -313,28 +398,177 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
 - (void)pin:(id)sender {
     CaptureMarker m;
     if (!readCapture(self.current, &m) || !pinCapture(self.current, !m.pinned))
-        self.status.stringValue = @"Could not update the pin.";
+        [self note:@"Could not update the pin."];
     else
-        self.status.stringValue = m.pinned
-                                      ? @"Unpinned. Your cleanup setting applies."
-                                      : @"Pinned. Automatic cleanup will keep this screenshot.";
+        [self note:m.pinned ? @"Unpinned. Your cleanup setting applies."
+                            : @"Pinned. Automatic cleanup will keep this screenshot."];
     [self updatePin];
 }
-- (void)save:(id)sender {
+- (BOOL)writeInPlace {
+    if (!self.isPNG) {
+        [self note:@"Photos keep their original. Use Save Copy."];
+        return NO;
+    }
+    if (!self.dirty) {
+        [self note:@"No changes to save."];
+        return YES;
+    }
+    if (!self.unchangedOnDisk) {
+        [self note:@"This file was moved or changed. Use Save Copy to keep your edits."];
+        return NO;
+    }
     NSData *data = self.png;
     if (!data)
-        return;
-    NSURL *url = [self.folder
-        URLByAppendingPathComponent:[NSString
-                                        stringWithFormat:@"Edit %@.png", NSUUID.UUID.UUIDString]];
+        return NO;
+    // Saving creates a new file on disk. Carry the capture marker and its pin across.
+    CaptureMarker m;
+    BOOL managed = readCapture(self.current, &m);
+    NSError *error = nil;
+    if (![data writeToURL:self.current options:NSDataWritingAtomic error:&error]) {
+        [self note:error.localizedDescription];
+        return NO;
+    }
+    NSURL *url = [NSURL fileURLWithPath:self.current.path];
+    if (managed) {
+        removexattr(url.fileSystemRepresentation, markerKey, XATTR_NOFOLLOW);
+        if (!markCapture(url) || (m.pinned && !pinCapture(url, YES)))
+            NSLog(@"Silicon could not keep the cleanup marker. The saved file will be kept.");
+    }
+    self.saved = [self.canvas.marks copy];
+    self.loaded = [NSFileManager.defaultManager attributesOfItemAtPath:url.path error:nil]
+                      .fileModificationDate;
+    [self updatePin];
+    [self note:@"Saved"];
+    return YES;
+}
+- (void)save:(id)sender {
+    if ([self writeInPlace])
+        [self refresh];
+}
+- (NSURL *)writeCopy {
+    NSData *data = self.png;
+    if (!data)
+        return nil;
+    NSURL *url = freshFile(self.folder, NSDate.date);
     NSError *error = nil;
     if (![data writeToURL:url options:NSDataWritingWithoutOverwriting error:&error]) {
-        self.status.stringValue = error.localizedDescription;
-        return;
+        [self note:error.localizedDescription];
+        return nil;
     }
+    return url;
+}
+- (void)saveCopy:(id)sender {
+    NSURL *url = [self writeCopy];
+    if (!url)
+        return;
     [self load:url];
+    [self note:@"Saved a copy"];
     [self refresh];
     [self.table scrollRowToVisible:self.table.selectedRow];
+}
+- (void)remove:(NSArray<NSURL *> *)urls {
+    if (!urls.count)
+        return;
+    BOOL edited = self.dirty && [urls containsObject:self.current];
+    if (urls.count > 1 || edited) {
+        NSAlert *a = [NSAlert new];
+        a.messageText = urls.count > 1
+                            ? [NSString stringWithFormat:@"Move %lu images to Trash?", urls.count]
+                            : @"Move this image to Trash?";
+        a.informativeText = edited ? @"Your unsaved annotations will be lost."
+                                   : @"You can restore them from Trash.";
+        [a addButtonWithTitle:@"Move to Trash"];
+        [a addButtonWithTitle:@"Cancel"];
+        if (self.ask(a) != NSAlertFirstButtonReturn)
+            return;
+    }
+    NSUInteger row = self.current ? [self.files indexOfObject:self.current] : NSNotFound;
+    NSMutableSet *gone = [NSMutableSet set];
+    NSError *error = nil;
+    for (NSURL *url in urls)
+        if (self.trash(url, &error))
+            [gone addObject:url];
+    if (self.current && [gone containsObject:self.current]) {
+        // Continue with the nearest remaining image.
+        NSURL *next = nil;
+        for (NSUInteger i = row; row != NSNotFound && i < self.files.count && !next; i++)
+            next = [gone containsObject:self.files[i]] ? nil : self.files[i];
+        for (NSUInteger i = row; row != NSNotFound && i > 0 && !next; i--)
+            next = [gone containsObject:self.files[i - 1]] ? nil : self.files[i - 1];
+        self.canvas.marks = [NSMutableData data];
+        self.saved = nil;
+        self.current = next;
+    }
+    [self note:gone.count < urls.count
+                   ? [NSString stringWithFormat:@"%lu could not be moved to Trash. %@",
+                                                urls.count - gone.count,
+                                                error.localizedDescription ?: @""]
+               : gone.count > 1 ? [NSString stringWithFormat:@"Moved %lu to Trash", gone.count]
+                                : @"Moved to Trash"];
+    [self refresh];
+}
+- (NSArray<NSURL *> *)gridSelection {
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSet];
+    for (NSIndexPath *path in self.grid.selectionIndexPaths)
+        if (path.item < self.files.count)
+            [rows addIndex:path.item];
+    return [self.files objectsAtIndexes:rows] ?: @[];
+}
+- (void)removeSelected:(id)sender {
+    [self remove:!self.gridScroll.hidden ? self.gridSelection
+                 : self.current          ? @[ self.current ]
+                                         : @[]];
+}
+- (void)selectAll:(id)sender {
+    [self.grid selectAll:sender];
+    [self summarize];
+}
+- (void)showGrid:(BOOL)grid {
+    self.layout.selectedSegment = grid;
+    self.gridScroll.hidden = !grid;
+    self.sidebar.hidden = self.canvas.hidden = grid;
+    self.selectAll.hidden = !grid;
+    for (NSView *view in self.editorViews)
+        view.hidden = grid;
+    CGFloat left = grid ? 20 : 210;
+    NSRect bar = self.bar.frame, status = self.status.frame;
+    bar.origin.x = status.origin.x = left;
+    self.bar.frame = bar;
+    self.status.frame = status;
+    [self.window makeFirstResponder:grid ? self.grid : self.table];
+    [self summarize];
+}
+- (void)switchLayout:(NSSegmentedControl *)control {
+    [self showGrid:control.selectedSegment == 1];
+    [NSUserDefaults.standardUserDefaults setBool:control.selectedSegment == 1 forKey:@"StudioGrid"];
+}
+- (NSInteger)collectionView:(NSCollectionView *)view numberOfItemsInSection:(NSInteger)section {
+    return self.files.count;
+}
+- (NSCollectionViewItem *)collectionView:(NSCollectionView *)view
+     itemForRepresentedObjectAtIndexPath:(NSIndexPath *)path {
+    NSCollectionViewItem *item = [view makeItemWithIdentifier:@"picture" forIndexPath:path];
+    NSURL *url = self.files[path.item];
+    showThumbnail((ThumbnailView *)item.imageView, url);
+    item.imageView.accessibilityLabel = url.lastPathComponent;
+    return item;
+}
+- (void)collectionView:(NSCollectionView *)view
+    didSelectItemsAtIndexPaths:(NSSet<NSIndexPath *> *)paths {
+    [self summarize];
+}
+- (void)collectionView:(NSCollectionView *)view
+    didDeselectItemsAtIndexPaths:(NSSet<NSIndexPath *> *)paths {
+    [self summarize];
+}
+- (id<NSPasteboardWriting>)collectionView:(NSCollectionView *)view
+           pasteboardWriterForItemAtIndexPath:(NSIndexPath *)path {
+    return self.files[path.item];
+}
+- (void)openPicture:(NSGestureRecognizer *)click {
+    NSIndexPath *path = [self.grid indexPathForItemAtPoint:[click locationInView:self.grid]];
+    if (path)
+        [self openFile:self.files[path.item].lastPathComponent];
 }
 - (void)openFile:(NSString *)name {
     if (NSApp.activationPolicy != NSApplicationActivationPolicyProhibited) {
@@ -342,18 +576,23 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
         [NSApp activateIgnoringOtherApps:YES];
     }
     [self refresh];
+    // An empty name opens the library in the last view used.
+    if (!name.length)
+        return;
+    [self showGrid:NO];
     NSInteger row =
         [self.files indexOfObjectPassingTest:^BOOL(NSURL *url, NSUInteger index, BOOL *stop) {
           return [url.lastPathComponent isEqual:name];
         }];
     if (row == NSNotFound) {
-        self.status.stringValue = @"That screenshot is no longer available.";
+        [self note:@"That screenshot is no longer available."];
         return;
     }
     if (![self.current isEqual:self.files[row]]) {
-        if (![self discard])
+        NSURL *target = self.files[row];
+        if (![self resolveEdits])
             return;
-        [self load:self.files[row]];
+        [self load:target];
         [self.table selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
     }
     [self.table scrollRowToVisible:row];
@@ -381,6 +620,12 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
         return;
     }
     BOOL testing = [args[1] isEqual:@"--self-test"];
+    self.ask = ^NSModalResponse(NSAlert *alert) {
+      return [alert runModal];
+    };
+    self.trash = ^BOOL(NSURL *url, NSError **error) {
+      return [NSFileManager.defaultManager trashItemAtURL:url resultingItemURL:nil error:error];
+    };
     if (testing) {
         self.folder =
             [NSURL fileURLWithPath:[NSTemporaryDirectory()
@@ -416,9 +661,13 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
     self.window.title = @"Silicon Studio";
     self.window.delegate = self;
     self.window.releasedWhenClosed = NO;
-    self.window.minSize = NSMakeSize(790, 420);
+    self.window.minSize = NSMakeSize(960, 420);
     NSView *root = self.window.contentView;
-    self.table = [NSTableView new];
+    __weak Studio *owner = self;
+    self.table = [LibraryTable new];
+    self.table.onDelete = ^{
+      [owner removeSelected:nil];
+    };
     self.table.headerView = nil;
     self.table.rowHeight = 106;
     self.table.delegate = self;
@@ -433,6 +682,33 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
     scroll.documentView = self.table;
     scroll.autoresizingMask = NSViewHeightSizable;
     [root addSubview:scroll];
+    self.sidebar = scroll;
+    NSCollectionViewFlowLayout *flow = [NSCollectionViewFlowLayout new];
+    flow.itemSize = NSMakeSize(160, 160);
+    flow.minimumInteritemSpacing = flow.minimumLineSpacing = 12;
+    flow.sectionInset = NSEdgeInsetsMake(8, 20, 20, 20);
+    self.grid = [[LibraryGrid alloc] initWithFrame:NSMakeRect(0, 0, 960, 532)];
+    self.grid.collectionViewLayout = flow;
+    self.grid.dataSource = self;
+    self.grid.delegate = self;
+    self.grid.selectable = self.grid.allowsMultipleSelection = YES;
+    self.grid.backgroundColors = @[ NSColor.windowBackgroundColor ];
+    [self.grid registerClass:GridItem.class forItemWithIdentifier:@"picture"];
+    [self.grid setDraggingSourceOperationMask:NSDragOperationCopy forLocal:NO];
+    self.grid.onDelete = ^{
+      [owner removeSelected:nil];
+    };
+    NSClickGestureRecognizer *twice =
+        [[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(openPicture:)];
+    twice.numberOfClicksRequired = 2;
+    twice.delaysPrimaryMouseButtonEvents = NO;
+    [self.grid addGestureRecognizer:twice];
+    self.gridScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 34, 960, 532)];
+    self.gridScroll.hasVerticalScroller = YES;
+    self.gridScroll.documentView = self.grid;
+    self.gridScroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    self.gridScroll.hidden = YES;
+    [root addSubview:self.gridScroll];
     self.canvas = [[Canvas alloc] initWithFrame:NSMakeRect(190, 34, 770, 532)];
     self.canvas.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [root addSubview:self.canvas];
@@ -444,14 +720,39 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
     tools.selectedSegment = 0;
     self.pinButton = [NSButton buttonWithTitle:@"Pin" target:self action:@selector(pin:)];
     self.pinButton.enabled = NO;
+    self.layout = [NSSegmentedControl
+        segmentedControlWithImages:@[
+            [NSImage imageWithSystemSymbolName:@"sidebar.left" accessibilityDescription:@"Editor"],
+            [NSImage imageWithSystemSymbolName:@"square.grid.2x2" accessibilityDescription:@"Grid"]
+        ]
+                      trackingMode:NSSegmentSwitchTrackingSelectOne
+                            target:self
+                            action:@selector(switchLayout:)];
+    [self.layout setToolTip:@"Editor" forSegment:0];
+    [self.layout setToolTip:@"Grid" forSegment:1];
+    NSButton * (^button)(NSString *, SEL, NSString *, NSString *) =
+        ^NSButton *(NSString *title, SEL action, NSString *key, NSString *tip) {
+          NSButton *b = [NSButton buttonWithTitle:title target:self action:action];
+          b.keyEquivalent = key;
+          b.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+          b.toolTip = tip;
+          return b;
+        };
+    self.saveButton = button(@"Save", @selector(save:), @"s", nil);
+    self.saveButton.enabled = NO;
+    self.selectAll = button(@"Select All", @selector(selectAll:), @"a", @"Select every image (⌘A)");
+    NSButton *undo = button(@"Undo", @selector(undo:), @"z", @"Undo the last shape (⌘Z)");
+    NSButton *copy = button(@"Copy", @selector(copyImage:), @"c", @"Copy the image (⌘C)");
+    NSButton *saveCopy = button(@"Save Copy", @selector(saveCopy:), @"", @"Keep the original");
+    NSButton *delete = button(@"Delete", @selector(removeSelected:), @"\b", @"Move to Trash (⌘⌫)");
+    self.editorViews = @[ tools, self.pinButton, undo, copy, self.saveButton, saveCopy ];
     NSStackView *bar = [NSStackView stackViewWithViews:@[
-        tools, self.pinButton,
-        [NSButton buttonWithTitle:@"Undo" target:self action:@selector(undo:)],
-        [NSButton buttonWithTitle:@"Copy" target:self action:@selector(copyImage:)],
-        [NSButton buttonWithTitle:@"Save Copy" target:self action:@selector(save:)]
+        self.layout, tools, self.pinButton, undo, copy, self.saveButton, saveCopy, self.selectAll,
+        delete
     ]];
-    bar.frame = NSMakeRect(210, 573, 555, 34);
+    bar.frame = NSMakeRect(210, 573, 740, 34);
     bar.autoresizingMask = NSViewMinYMargin;
+    self.bar = bar;
     [root addSubview:bar];
     self.status = [NSTextField labelWithString:@""];
     self.status.frame = NSMakeRect(210, 8, 700, 22);
@@ -473,9 +774,10 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
         });
         dispatch_resume(self.watcher);
     }
+    [self showGrid:!testing && [NSUserDefaults.standardUserDefaults boolForKey:@"StudioGrid"]];
     [self refresh];
     if (testing) {
-        BOOL passed = [self exerciseStudio] && [self exercisePhotos];
+        BOOL passed = [self exerciseStudio] && [self exercisePhotos] && [self exerciseLibrary];
         [NSFileManager.defaultManager removeItemAtURL:self.folder error:nil];
         puts(passed ? "Studio fixture passed" : "Studio fixture failed");
         exit(passed ? 0 : 1);
@@ -520,7 +822,7 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
     [self undo:nil];
     if (self.canvas.marks.length != 3 * sizeof(Shape))
         return NO;
-    [self save:nil];
+    [self saveCopy:nil];
     if (self.files.count != 2 || [self.current isEqual:original] ||
         ![before isEqual:[NSData dataWithContentsOfURL:original]])
         return NO;
@@ -600,7 +902,8 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
                   bottom.redComponent > .97 && bottom.blueComponent > .97;
         Shape box = {1, 20, 100, 100, 160};
         [self.canvas.marks appendBytes:&box length:sizeof box];
-        [self save:nil];
+        passed &= !self.saveButton.enabled && ![self writeInPlace];
+        [self saveCopy:nil];
         NSBitmapImageRep *edited =
             [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfURL:self.current]];
         NSInteger row = [self.files indexOfObject:url];
@@ -624,6 +927,137 @@ static void renderPhoto(CGImageRef image, NSData *marks) {
     [self openFile:@"Broken.jpg"];
     return passed && !self.canvas.image && !self.png &&
            [self.status.stringValue isEqual:@"Cannot open this image."];
+}
+// Save in place, closing prompts, Trash and the grid, using disposable files only.
+- (BOOL)exerciseLibrary {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    self.folder = [self.folder URLByAppendingPathComponent:@"Library" isDirectory:YES];
+    NSURL *bin = [self.folder URLByAppendingPathComponent:@"Trash" isDirectory:YES];
+    if (![fm createDirectoryAtURL:bin withIntermediateDirectories:YES attributes:nil error:nil])
+        return NO;
+    __block int asked = 0;
+    __block NSModalResponse answer = NSAlertSecondButtonReturn;
+    self.ask = ^NSModalResponse(NSAlert *alert) {
+      asked++;
+      return answer;
+    };
+    self.trash = ^BOOL(NSURL *url, NSError **error) {
+      return [fm moveItemAtURL:url
+                         toURL:[bin URLByAppendingPathComponent:url.lastPathComponent]
+                         error:error];
+    };
+    // A wide color screenshot, as captured on a Mac display.
+    CGColorSpaceRef p3 = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
+    CGContextRef c = CGBitmapContextCreate(NULL, 90, 60, 8, 0, p3,
+                                           (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGFloat parts[] = {.2, .6, .2, 1};
+    CGColorRef green = CGColorCreate(p3, parts);
+    CGContextSetFillColorWithColor(c, green);
+    CGContextFillRect(c, CGRectMake(0, 0, 90, 60));
+    NSColor *expected =
+        [[NSColor colorWithCGColor:green] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    NSBitmapImageRep *shot =
+        [[NSBitmapImageRep alloc] initWithCGImage:(__bridge CGImageRef)CFBridgingRelease(
+                                                      CGBitmapContextCreateImage(c))];
+    CGColorRelease(green);
+    CGColorSpaceRelease(p3);
+    CGContextRelease(c);
+    NSData *data = [shot representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    for (int i = 0; i < 6; i++)
+        [data writeToURL:[self.folder URLByAppendingPathComponent:[NSString
+                                                                      stringWithFormat:@"%d.png", i]]
+              atomically:NO];
+    self.canvas.marks = [NSMutableData data];
+    self.saved = nil;
+    [self openFile:@"0.png"];
+    NSURL *file = self.current;
+    CaptureMarker m;
+    Shape box = {1, 20, 20, 60, 45};
+    BOOL (^edited)(void) = ^BOOL {
+      NSBitmapImageRep *r = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfURL:file]];
+      NSColor *plain = [r colorAtX:5 y:5];
+      return r.pixelsWide == 90 && [r colorAtX:40 y:20].redComponent > .8 &&
+             fabs(plain.redComponent - expected.redComponent) < .02 &&
+             fabs(plain.greenComponent - expected.greenComponent) < .02 &&
+             fabs(plain.blueComponent - expected.blueComponent) < .02;
+    };
+#define CHECK(x)                                                                                   \
+    if (!(x)) {                                                                                    \
+        printf("Library check failed: %s\n", #x);                                                  \
+        return NO;                                                                                 \
+    }
+    CHECK([file.lastPathComponent isEqual:@"0.png"] && self.saveButton.enabled);
+    CHECK([self.png isEqual:data]);
+    CHECK(markCapture(file) && pinCapture(file, YES));
+    // Save keeps one file, its pin and a working undo.
+    [self.canvas.marks appendBytes:&box length:sizeof box];
+    CHECK(self.dirty);
+    [self save:nil];
+    CHECK(!self.dirty && self.files.count == 6 && [self.current isEqual:file] && edited());
+    CHECK(readCapture(file, &m) && m.pinned);
+    CHECK([self resolveEdits] && !asked);
+    [self undo:nil];
+    CHECK(self.dirty && [self writeInPlace] && !edited());
+    // Cancel stays, Don't Save leaves the file alone, Save writes it.
+    [self.canvas.marks appendBytes:&box length:sizeof box];
+    CHECK(![self resolveEdits] && asked == 1);
+    answer = NSAlertThirdButtonReturn;
+    CHECK([self resolveEdits] && !edited());
+    answer = NSAlertFirstButtonReturn;
+    CHECK([self resolveEdits] && edited());
+    // Never overwrite a file that changed underneath, but still allow a copy.
+    [self.canvas.marks appendBytes:&box length:sizeof box];
+    [fm setAttributes:@{NSFileModificationDate : [NSDate dateWithTimeIntervalSince1970:1000000]}
+         ofItemAtPath:file.path
+                error:nil];
+    NSData *before = [NSData dataWithContentsOfURL:file];
+    CHECK(![self writeInPlace] && [before isEqual:[NSData dataWithContentsOfURL:file]]);
+    NSURL *first = [self writeCopy], *second = [self writeCopy];
+    CHECK(first && second && ![first isEqual:second]);
+    // Deleting the open image with unsaved edits asks first.
+    answer = NSAlertSecondButtonReturn;
+    asked = 0;
+    [self removeSelected:nil];
+    CHECK(asked == 1 && [fm fileExistsAtPath:file.path]);
+    answer = NSAlertFirstButtonReturn;
+    [self removeSelected:nil];
+    CHECK(asked == 2 && ![fm fileExistsAtPath:file.path] && self.files.count == 7);
+    CHECK(self.current && self.canvas.image && !self.held);
+    // One clean image goes straight to Trash.
+    [self removeSelected:nil];
+    CHECK(asked == 2 && self.files.count == 6);
+    // Grid: pictures only, several selected, dragged and deleted together.
+    [self showGrid:YES];
+    [self.window.contentView layoutSubtreeIfNeeded];
+    CHECK(self.canvas.hidden && !self.gridScroll.hidden && self.saveButton.hidden);
+    CHECK([self.grid numberOfItemsInSection:0] == 6);
+    [self removeSelected:nil];
+    CHECK(asked == 2 && self.files.count == 6);
+    NSSet *pair = [NSSet setWithObjects:[NSIndexPath indexPathForItem:1 inSection:0],
+                                        [NSIndexPath indexPathForItem:3 inSection:0], nil];
+    self.grid.selectionIndexPaths = pair;
+    NSArray *urls = self.gridSelection;
+    [self refresh];
+    CHECK(urls.count == 2 && [self.gridSelection isEqual:urls]);
+    for (NSIndexPath *path in pair)
+        CHECK([urls containsObject:(NSURL *)[self collectionView:self.grid
+                                       pasteboardWriterForItemAtIndexPath:path]]);
+    [self removeSelected:nil];
+    CHECK(asked == 3 && self.files.count == 4 && !self.gridSelection.count);
+    for (NSURL *url in urls)
+        CHECK([fm fileExistsAtPath:[bin URLByAppendingPathComponent:url.lastPathComponent].path]);
+    // A failed move keeps the file and says so.
+    self.trash = ^BOOL(NSURL *url, NSError **error) {
+      return NO;
+    };
+    [self selectAll:nil];
+    CHECK(self.gridSelection.count == 4);
+    [self removeSelected:nil];
+    CHECK(self.files.count == 4 && [self.status.stringValue containsString:@"could not be moved"]);
+    [self openFile:self.files.firstObject.lastPathComponent];
+    CHECK(self.gridScroll.hidden && !self.canvas.hidden);
+#undef CHECK
+    return YES;
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {
     return YES;

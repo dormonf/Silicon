@@ -6,15 +6,19 @@ The welcome guide shows the capture shortcuts and your save location. Choose **U
 
 Use the camera icon in the menu bar. The default shortcuts use Option and Command with S for a region, W for a window or G for the main display. Change the letters under **Settings → Shortcuts…**. The keys use US keyboard positions.
 
-On first capture, allow screen recording for Silicon and relaunch if prompted. The system picker handles interactive selection and Escape. Successful captures go to the clipboard and to **Pictures/Silicon** by default. Change the location with **Settings → Choose Folder…**.
+On first capture, allow screen recording for Silicon and relaunch if prompted. The system picker handles interactive selection and Escape. Successful captures go to the clipboard and to **Pictures/Silicon** by default, named time-day-month-year, such as `14.36.08-01-01-2027.png`. The menu bar camera shows a checkmark once the file is saved, and a full-screen capture also flashes the main display. The capture sound follows **System Settings → Sound → Play user interface sound effects**. Change the location with **Settings → Choose Folder…**.
 
-Click the menu bar camera to see up to three recent images from your folder, newest first. Drag directly to a website or app that accepts files. Double-click to edit that image in Studio. Click a capture action to hide the panel before selection. To include the panel, use the keyboard shortcut while it’s open.
+Click the menu bar camera to see up to three recent images from your folder, newest first. Drag directly to a website or app that accepts files. Command-click several to drag them together. Double-click to edit that image in Studio. Click a capture action to hide the panel before selection. To include the panel, use the keyboard shortcut while it’s open.
 
-**History** and **Settings** share a window. Switch pages from the left sidebar. Browse older images in History, drag to share or double-click a row to open Studio. Select a tool, drag on the image, then use **Copy** or **Save Copy**. Drag the saved copy's thumbnail into a file drop target to share the annotations. Dragging the original shares the original file.
+**History** and **Settings** share a window. Switch pages from the left sidebar. Browse older images in History, drag to share or double-click a row to open Studio. Select a tool, drag on the image, then use **Save** to update the same screenshot, **Save Copy** to keep both or **Copy** for the clipboard. Undo still works after saving until you open another image. Dragging a thumbnail shares the file as last saved.
+
+Use the buttons at the top left of Studio to switch between the editor and a grid of pictures. In the grid, select several to drag or delete them together and double-click one to edit it. **History → Open Studio** opens the last view used.
+
+Delete with the trash button, the context menu or the Delete key in History, or with **Delete** in Studio. Files go to Trash. Deleting several asks first.
 
 ## Existing screenshot folders
 
-Choose an existing folder in the welcome guide or **Settings → Choose Folder…**. Recents, History and Studio read visible, regular PNG, JPEG (.jpg, .jpeg) and HEIC files directly from that folder, newest modification first. Reinstalling the app does not require an import or a Silicon database. Keep the image folder and select it again if needed. Subfolders, symlinks, hidden files and other formats are skipped. Dragging a photo shares the original file. **Copy** and **Save Copy** in Studio produce an upright sRGB PNG and leave the original unchanged. Photo metadata such as location is not carried into that PNG. Files from other apps have no Silicon cleanup marker and stay outside automatic cleanup.
+Choose an existing folder in the welcome guide or **Settings → Choose Folder…**. Recents, History and Studio read visible, regular PNG, JPEG (.jpg, .jpeg) and HEIC files directly from that folder, newest modification first. Reinstalling the app does not require an import or a Silicon database. Keep the image folder and select it again if needed. Subfolders, symlinks, hidden files and other formats are skipped. Dragging a photo shares the original file. **Copy** and **Save Copy** in Studio produce an upright sRGB PNG and leave the original unchanged. **Save** is unavailable for photos. Photo metadata such as location is not carried into that PNG. Files from other apps have no Silicon cleanup marker and stay outside automatic cleanup.
 
 ## Development checks
 
@@ -34,7 +38,9 @@ The menu uses AppKit and Carbon hotkeys. Rust invokes the system screencapture t
 
 Use **Settings → Cleanup…** in the camera menu. **Keep forever** is the default. Select 7, 14, 30, 90 or a custom whole number of days (1–36,500). Saving a shorter interval can immediately move eligible files to Trash. The same setting follows the active folder. Silicon checks at launch, when settings or folders change, after Studio exits and daily while running.
 
-Only original PNG captures marked by this version of Silicon are eligible. Use **Pin** in Studio to keep one indefinitely. Unpinning restores the original age. Edited copies, unmarked files, earlier screenshots and files whose identity or modification metadata changed are excluded. On filesystems without extended attributes, captures are kept. Silicon never empties Trash.
+Only original PNG captures marked by this version of Silicon are eligible. Use **Pin** in Studio to keep one indefinitely. Unpinning restores the original age. Saving edits to a capture keeps its pin and restarts its age. Edited copies, unmarked files, earlier screenshots and files whose identity or modification metadata changed are excluded. On filesystems without extended attributes, captures are kept. Silicon never empties Trash.
+
+**Delete All…** in the same window moves every PNG, JPEG and HEIC directly in the current folder to Trash after you confirm, including edited copies and images from other apps. Pinned captures and subfolders stay.
 
 ## Local build permissions
 

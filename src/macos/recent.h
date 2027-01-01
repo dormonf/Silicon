@@ -55,7 +55,7 @@ static void trackHover(NSView *view) {
 @property(copy) void (^edit)(NSURL *);
 @property(copy) void (^finishDrag)(void);
 @property NSPoint down;
-@property BOOL dragging, hovered;
+@property BOOL dragging, hovered, picked;
 @end
 @implementation RecentTile
 - (void)mouseEntered:(NSEvent *)event {
@@ -68,7 +68,11 @@ static void trackHover(NSView *view) {
 }
 - (void)drawRect:(NSRect)dirty {
     [super drawRect:dirty];
-    if (self.hovered) {
+    if (self.picked) {
+        [[NSColor.controlAccentColor colorWithAlphaComponent:.3] setFill];
+        NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
+    }
+    if (self.hovered || self.picked) {
         NSBezierPath *ring =
             [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 1.5, 1.5)
                                             xRadius:5.5
@@ -86,7 +90,11 @@ static void trackHover(NSView *view) {
 }
 - (void)mouseDown:(NSEvent *)event {
     self.down = event.locationInWindow;
-    if (event.clickCount == 2)
+    if (event.modifierFlags & NSEventModifierFlagCommand) {
+        self.picked = !self.picked;
+        self.accessibilitySelected = self.picked;
+        self.needsDisplay = YES;
+    } else if (event.clickCount == 2)
         self.edit(self.file);
 }
 - (NSDraggingItem *)dragItem {
@@ -96,15 +104,29 @@ static void trackHover(NSView *view) {
     [item setDraggingFrame:self.bounds contents:self.image];
     return item;
 }
+// Command-click picks several shots. Dragging a picked one brings the others along.
+- (NSArray<NSDraggingItem *> *)dragItems {
+    NSMutableArray *items = [NSMutableArray array];
+    for (RecentTile *tile in self.picked ? self.superview.subviews : @[ self ]) {
+        if (![tile isKindOfClass:RecentTile.class] || (self.picked && !tile.picked))
+            continue;
+        NSDraggingItem *item = [tile dragItem];
+        if (!item)
+            continue;
+        item.draggingFrame = [self convertRect:tile.bounds fromView:tile];
+        [items addObject:item];
+    }
+    return items;
+}
 - (void)mouseDragged:(NSEvent *)event {
     NSPoint p = event.locationInWindow;
     if (self.dragging || hypot(p.x - self.down.x, p.y - self.down.y) < 4)
         return;
-    NSDraggingItem *item = [self dragItem];
-    if (!item)
+    NSArray *items = [self dragItems];
+    if (!items.count)
         return;
     self.dragging = YES;
-    [self beginDraggingSessionWithItems:@[ item ] event:event source:self];
+    [self beginDraggingSessionWithItems:items event:event source:self];
 }
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session
     sourceOperationMaskForDraggingContext:(NSDraggingContext)context {

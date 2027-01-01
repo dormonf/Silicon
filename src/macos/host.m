@@ -28,7 +28,9 @@ static void message(NSString *text) {
 @property(weak) NSView *strip;
 @property id outside, local;
 @property NSWindow *library;
-@property NSTableView *table;
+@property LibraryTable *table;
+@property NSImage *icon;
+@property NSUInteger confirmation;
 @property NSUInteger historyRequest;
 @property NSArray<NSURL *> *files;
 @property dispatch_source_t watcher;
@@ -124,6 +126,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
           return YES;
         }];
     icon.template = YES;
+    self.icon = icon;
     self.item.button.image = icon;
     [self.item.button setAccessibilityLabel:@"Silicon"];
     self.item.button.toolTip = @"Silicon";
@@ -216,8 +219,10 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     alert.accessoryView = row;
     [alert addButtonWithTitle:@"Save"];
     [alert addButtonWithTitle:@"Cancel"];
+    [alert addButtonWithTitle:@"Delete All…"];
     [NSApp activateIgnoringOtherApps:YES];
-    while ([alert runModal] == NSAlertFirstButtonReturn) {
+    NSModalResponse answer;
+    while ((answer = [alert runModal]) == NSAlertFirstButtonReturn) {
         NSInteger selected = choices.selectedTag;
         if (selected == -1) {
             NSString *text = self.customDays.stringValue;
@@ -234,6 +239,167 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         break;
     }
     self.customDays = nil;
+    if (answer == NSAlertThirdButtonReturn)
+        [self deleteAll];
+}
+// Cancel is the default, so Return never deletes anything.
+- (BOOL)confirm:(NSString *)title detail:(NSString *)detail {
+    NSAlert *alert = [NSAlert new];
+    alert.alertStyle = NSAlertStyleWarning;
+    alert.messageText = title;
+    alert.informativeText = detail;
+    [alert addButtonWithTitle:@"Cancel"];
+    NSButton *move = [alert addButtonWithTitle:@"Move to Trash"];
+    move.hasDestructiveAction = YES;
+    [NSApp activateIgnoringOtherApps:YES];
+    return [alert runModal] == NSAlertSecondButtonReturn;
+}
+- (void)report:(NSString *)text {
+    message(text);
+}
+- (void)deleteAll {
+    if (self.cleaning) {
+        [self report:@"Cleanup is already running. Try again in a moment."];
+        return;
+    }
+    NSError *error = nil;
+    NSMutableArray *urls = [NSMutableArray array];
+    NSUInteger pinned = 0;
+    for (NSURL *url in libraryFiles([NSURL fileURLWithPath:self.folder isDirectory:YES], &error)) {
+        CaptureMarker m;
+        if (readCapture(url, &m) && m.pinned)
+            pinned++;
+        else
+            [urls addObject:url];
+    }
+    if (error || !urls.count) {
+        [self report:error ? error.localizedDescription : @"There are no screenshots to delete."];
+        return;
+    }
+    NSString *title = [NSString stringWithFormat:@"Are you sure you want to delete %lu image%@?",
+                                                 urls.count, urls.count == 1 ? @"" : @"s"];
+    NSString *detail = [NSString
+        stringWithFormat:@"Every PNG, JPEG and HEIC in %@ moves to Trash, including edited copies "
+                         @"and images from other apps. Subfolders stay.%@ You can restore files "
+                         @"from Trash until you empty it.",
+                         self.folder.stringByAbbreviatingWithTildeInPath,
+                         pinned ? [NSString stringWithFormat:@" %lu pinned stay%@.", pinned,
+                                                             pinned == 1 ? @"s" : @""]
+                                : @""];
+    if ([self confirm:title detail:detail])
+        [self moveAll:urls];
+}
+- (void)moveAll:(NSArray<NSURL *> *)urls {
+    self.cleaning = YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      NSUInteger failed = 0;
+      for (NSURL *url in urls)
+          @autoreleasepool {
+              failed += ![self moveToTrash:url];
+          }
+      dispatch_async(dispatch_get_main_queue(), ^{
+        self.cleaning = NO;
+        [self reloadHistory];
+        if (failed)
+            [self report:[NSString stringWithFormat:@"%lu of %lu could not be moved to Trash and "
+                                                    @"stayed in place.",
+                                                    failed, urls.count]];
+      });
+    });
+}
+- (void)removeFiles:(NSArray<NSURL *> *)urls {
+    if (!urls.count || self.cleaning)
+        return;
+    if (urls.count > 1 &&
+        ![self confirm:[NSString stringWithFormat:@"Move %lu images to Trash?", urls.count]
+                detail:@"You can restore them from Trash."])
+        return;
+    [self moveAll:urls];
+}
+// The clicked row, or the whole selection when the click landed inside it.
+- (NSArray<NSURL *> *)historyTargets {
+    NSInteger row = self.table.clickedRow;
+    NSIndexSet *rows = self.table.selectedRowIndexes;
+    if (row >= 0 && ![rows containsIndex:row])
+        rows = [NSIndexSet indexSetWithIndex:row];
+    return rows.lastIndex == NSNotFound || rows.lastIndex >= self.files.count
+               ? @[]
+               : [self.files objectsAtIndexes:rows];
+}
+- (void)removeHistory:(id)sender {
+    [self removeFiles:self.historyTargets];
+}
+- (void)removeRow:(NSButton *)sender {
+    NSInteger row = [self.table rowForView:sender];
+    if (row >= 0 && row < self.files.count)
+        [self removeFiles:@[ self.files[row] ]];
+}
+- (void)editHistory:(id)sender {
+    NSURL *url = self.historyTargets.firstObject;
+    if (url)
+        [self openStudio:url];
+}
+- (void)showHistory:(id)sender {
+    if (self.historyTargets.count)
+        [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:self.historyTargets];
+}
+- (void)browse:(id)sender {
+    [self openStudio:nil];
+}
+- (BOOL)reveal:(NSURL *)folder {
+    return [NSWorkspace.sharedWorkspace openURL:folder];
+}
+- (void)openFolder:(id)sender {
+    BOOL directory = NO;
+    if (![NSFileManager.defaultManager fileExistsAtPath:self.folder isDirectory:&directory] ||
+        !directory || ![self reveal:[NSURL fileURLWithPath:self.folder isDirectory:YES]])
+        [self report:@"The screenshot folder is unavailable. Reconnect its drive or choose another "
+                     @"folder."];
+}
+// Shown only after the file is saved, so neither effect can appear in the image.
+- (void)confirmCapture:(NSInteger)mode {
+    NSUInteger request = ++self.confirmation;
+    NSImage *check = [NSImage imageWithSystemSymbolName:@"checkmark.circle.fill"
+                               accessibilityDescription:@"Screenshot saved"];
+    self.item.button.image = check;
+    NSAccessibilityPostNotificationWithUserInfo(
+        NSApp, NSAccessibilityAnnouncementRequestedNotification,
+        @{NSAccessibilityAnnouncementKey : @"Screenshot saved"});
+    if (mode == 2)
+        [self flash];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1.5 * NSEC_PER_SEC), dispatch_get_main_queue(),
+                   ^{
+                     if (request == self.confirmation)
+                         self.item.button.image = self.icon;
+                   });
+}
+// The first screen is the main display, the one a full-screen capture records.
+- (void)flash {
+    NSScreen *screen = NSScreen.screens.firstObject;
+    if (!screen)
+        return;
+    NSPanel *flash = [[NSPanel alloc]
+        initWithContentRect:screen.frame
+                  styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                    backing:NSBackingStoreBuffered
+                      defer:NO];
+    flash.releasedWhenClosed = NO;
+    flash.backgroundColor = NSColor.whiteColor;
+    flash.alphaValue = .45;
+    flash.level = NSScreenSaverWindowLevel;
+    flash.ignoresMouseEvents = YES;
+    flash.sharingType = NSWindowSharingNone;
+    flash.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                               NSWindowCollectionBehaviorFullScreenAuxiliary;
+    [flash orderFrontRegardless];
+    [NSAnimationContext
+        runAnimationGroup:^(NSAnimationContext *context) {
+          context.duration = .35;
+          flash.animator.alphaValue = 0;
+        }
+        completionHandler:^{
+          [flash close];
+        }];
 }
 - (void)scheduleCleanup {
     [self.cleanupTimer invalidate];
@@ -536,8 +702,9 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         tile.layer.cornerRadius = 7;
         tile.layer.masksToBounds = YES;
         tile.layer.backgroundColor = [NSColor.labelColor colorWithAlphaComponent:0.08].CGColor;
-        tile.toolTip = tile.file.lastPathComponent;
-        tile.accessibilityLabel = tile.toolTip;
+        tile.accessibilityLabel = tile.file.lastPathComponent;
+        tile.toolTip = [tile.file.lastPathComponent
+            stringByAppendingString:@"\n⌘-click to select several, then drag"];
         tile.edit = ^(NSURL *url) {
           [weak openStudio:url];
         };
@@ -606,14 +773,40 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         for (int i = 0; i < 5; i++) {
             CGFloat y = 349 - i * 76;
             caption(root, titles[i], NSMakeRect(188, y + 17, 330, 22), 15, YES);
-            caption(root, details[i], NSMakeRect(188, y - 6, 330, 21), 13, NO).toolTip = details[i];
+            caption(root, details[i], NSMakeRect(188, y - 6, i ? 330 : 300, 21), 13, NO).toolTip =
+                details[i];
             actionButton(root, buttons[i], NSMakeRect(534, y, 156, 32), self, @selector(setting:))
                 .tag = i;
         }
+        NSButton *open =
+            [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"arrow.up.forward.square"
+                                                accessibilityDescription:@"Open in Finder"]
+                               target:self
+                               action:@selector(openFolder:)];
+        open.frame = NSMakeRect(496, 349, 34, 32);
+        open.toolTip = open.accessibilityLabel = @"Open in Finder";
+        [root addSubview:open];
     } else {
-        caption(root, @"Double-click to edit in Studio or drag a file to another app.",
-                NSMakeRect(188, 390, 502, 22), 13, NO);
-        NSTableView *table = [NSTableView new];
+        caption(root, @"Double-click to edit or drag files to another app.",
+                NSMakeRect(188, 390, 380, 22), 13, NO);
+        actionButton(root, @"Open Studio", NSMakeRect(580, 388, 112, 32), self, @selector(browse:));
+        LibraryTable *table = [LibraryTable new];
+        table.allowsMultipleSelection = YES;
+        __weak SiliconMenu *owner = self;
+        table.onDelete = ^{
+          // The keyboard acts on the selection, wherever the last click was.
+          NSIndexSet *rows = owner.table.selectedRowIndexes;
+          if (rows.count && rows.lastIndex < owner.files.count)
+              [owner removeFiles:[owner.files objectsAtIndexes:rows]];
+        };
+        NSMenu *menu = [NSMenu new];
+        [menu addItemWithTitle:@"Edit in Studio" action:@selector(editHistory:) keyEquivalent:@""];
+        [menu addItemWithTitle:@"Show in Finder" action:@selector(showHistory:) keyEquivalent:@""];
+        [menu addItem:NSMenuItem.separatorItem];
+        [menu addItemWithTitle:@"Move to Trash" action:@selector(removeHistory:) keyEquivalent:@""];
+        for (NSMenuItem *entry in menu.itemArray)
+            entry.target = self;
+        table.menu = menu;
         self.table = table;
         table.headerView = nil;
         table.rowHeight = 92;
@@ -694,7 +887,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     ThumbnailView *image = [[ThumbnailView alloc] initWithFrame:NSMakeRect(6, 5, 126, 82)];
     showThumbnail(image, url);
     [cell addSubview:image];
-    caption(cell, url.lastPathComponent, NSMakeRect(150, 47, 310, 22), 14, YES);
+    caption(cell, url.lastPathComponent, NSMakeRect(150, 47, 284, 22), 14, YES);
     NSDate *date = nil;
     [url getResourceValue:&date forKey:NSURLContentModificationDateKey error:nil];
     if (date)
@@ -702,7 +895,16 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
                 [NSDateFormatter localizedStringFromDate:date
                                                dateStyle:NSDateFormatterMediumStyle
                                                timeStyle:NSDateFormatterShortStyle],
-                NSMakeRect(150, 23, 310, 20), 13, NO);
+                NSMakeRect(150, 23, 284, 20), 13, NO);
+    NSButton *trash = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"trash"
+                                                          accessibilityDescription:@"Move to Trash"]
+                                         target:self
+                                         action:@selector(removeRow:)];
+    trash.bordered = NO;
+    trash.contentTintColor = NSColor.secondaryLabelColor;
+    trash.frame = NSMakeRect(440, 32, 28, 28);
+    trash.toolTip = @"Move to Trash";
+    [cell addSubview:trash];
     return cell;
 }
 - (id<NSPasteboardWriting>)tableView:(NSTableView *)table pasteboardWriterForRow:(NSInteger)row {
@@ -738,15 +940,16 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     });
     dispatch_resume(self.watcher);
 }
+// Without an image, Studio opens the library in the last view used.
 - (void)openStudio:(NSURL *)url {
     [self dismissPanel];
-    if (![NSFileManager.defaultManager isReadableFileAtPath:url.path]) {
+    if (url && ![NSFileManager.defaultManager isReadableFileAtPath:url.path]) {
         message(@"This screenshot is no longer available.");
         return;
     }
     if (self.studio.running && [self.studio.arguments.firstObject isEqual:self.folder]) {
         NSMutableData *data =
-            [[url.lastPathComponent dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+            [[url.lastPathComponent ?: @"" dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
         [data increaseLengthBy:1];
         if ([self.commands.fileHandleForWriting writeData:data error:nil])
             return;
@@ -754,7 +957,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     NSTask *task = [NSTask new];
     task.executableURL = [[[NSBundle.mainBundle executableURL] URLByDeletingLastPathComponent]
         URLByAppendingPathComponent:@"SiliconStudio"];
-    task.arguments = @[ self.folder, url.lastPathComponent, @"--listen" ];
+    task.arguments = @[ self.folder, url.lastPathComponent ?: @"", @"--listen" ];
     NSPipe *pipe = [NSPipe pipe];
     task.standardInput = pipe;
     NSError *error = nil;
@@ -797,12 +1000,8 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
           self.busy = NO;
           return;
       }
-      NSString *path = [self.folder
-          stringByAppendingPathComponent:[NSString stringWithFormat:@"Silicon %@-%@.png",
-                                                                    @((long long)NSDate.date
-                                                                          .timeIntervalSince1970),
-                                                                    [NSUUID.UUID.UUIDString
-                                                                        substringToIndex:12]]];
+      NSString *path =
+          freshFile([NSURL fileURLWithPath:self.folder isDirectory:YES], NSDate.date).path;
       dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         int result = silicon_capture((int)mode, path.fileSystemRepresentation);
         if (result == 1)
@@ -812,6 +1011,8 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
           self.busy = NO;
           if (self.panel)
               [self loadRecents];
+          if (result == 1)
+              [self confirmCapture:mode];
           if (png) {
               NSPasteboard *pb = NSPasteboard.generalPasteboard;
               [pb clearContents];

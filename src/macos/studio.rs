@@ -2,10 +2,6 @@ use crate::{
     document::{self, Document, Mark, Tool},
     render,
 };
-use std::{
-    ffi::{c_char, CStr},
-    path::Path,
-};
 extern "C" {
     fn silicon_studio();
 }
@@ -55,32 +51,8 @@ fn annotate(mut doc: Document, shapes: &[Shape]) -> Result<Vec<u8>, String> {
     )
 }
 
-// AppKit copies the PNG synchronously before the Rust buffer is released.
-#[no_mangle]
-unsafe extern "C" fn silicon_render(
-    source: *const c_char,
-    items: *const Shape,
-    count: usize,
-    receive: extern "C" fn(*const u8, usize),
-) {
-    if count > 4096 || count == 0 {
-        return;
-    }
-    let Ok(path) = CStr::from_ptr(source).to_str() else {
-        return;
-    };
-    let Ok(image) = document::load_image(Path::new(path)) else {
-        return;
-    };
-    if let Ok(data) = annotate(
-        Document::new(image),
-        std::slice::from_raw_parts(items, count),
-    ) {
-        receive(data.as_ptr(), data.len())
-    }
-}
 
-// Core Graphics supplies premultiplied RGBA for formats the image crate cannot decode upright.
+// Core Graphics decodes every format upright and supplies premultiplied sRGB.
 fn straighten(mut pixels: Vec<u8>) -> Vec<u8> {
     for p in pixels.chunks_exact_mut(4) {
         let a = u32::from(p[3]);
@@ -93,6 +65,7 @@ fn straighten(mut pixels: Vec<u8>) -> Vec<u8> {
     pixels
 }
 
+/// AppKit copies the PNG synchronously before the Rust buffer is released.
 /// `pixels` must hold `width * height * 4` bytes and `items` must hold `count` shapes.
 #[no_mangle]
 unsafe extern "C" fn silicon_render_pixels(
