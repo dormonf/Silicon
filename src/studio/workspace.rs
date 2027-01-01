@@ -456,7 +456,11 @@ impl Library {
         let mut pick = None;
         let mut unpin = None;
         egui::TopBottomPanel::top("brand")
-            .frame(egui::Frame::new().fill(INK).inner_margin(12))
+            .frame(
+                egui::Frame::new()
+                    .fill(INK)
+                    .inner_margin(egui::Margin::symmetric(16, 11)),
+            )
             .show(ctx, |ui| {
                 ui.set_height(36.);
                 ui.horizontal_centered(|ui| {
@@ -478,7 +482,7 @@ impl Library {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("⏺   Record").strong().color(Color32::WHITE),
+                                    RichText::new("●  Record").strong().color(Color32::WHITE),
                                 )
                                 .fill(Color32::from_rgb(50, 56, 67))
                                 .min_size(Vec2::new(89., 33.)),
@@ -487,39 +491,41 @@ impl Library {
                         {
                             action = Some("record")
                         }
-                        ui.menu_button(RichText::new("▾").size(16.).strong(), |ui| {
-                            ui.set_min_width(238.);
-                            for i in [
-                                0usize, 3, 10, 11, 2, 12, 99, 5, 16, 17, 99, 8, 9, 13, 18, 99, 7, 6,
-                            ] {
-                                if i == 99 {
-                                    ui.separator();
-                                    continue;
+                        ui.menu_button(
+                            RichText::new("▾").size(18.).strong().color(ORANGE),
+                            |ui| {
+                                ui.set_min_width(238.);
+                                for i in [
+                                    0usize, 3, 10, 11, 2, 12, 99, 5, 16, 17, 99, 8, 9, 13, 18, 99,
+                                    7, 6,
+                                ] {
+                                    if i == 99 {
+                                        ui.separator();
+                                        continue;
+                                    }
+                                    let (id, label) = profile::COMMANDS[i];
+                                    if ui.button(label).clicked() {
+                                        action = Some(id);
+                                        ui.close_menu()
+                                    }
                                 }
-                                let (id, label) = profile::COMMANDS[i];
-                                if ui.button(label).clicked() {
-                                    action = Some(id);
-                                    ui.close_menu()
-                                }
-                            }
-                        });
+                            },
+                        )
+                        .response
+                        .on_hover_text("More capture modes");
                         if ui
                             .add(
-                                orange(&format!("⌗    Capture     {}", self.key))
-                                    .min_size(Vec2::new(138., 33.)),
+                                orange("Capture")
+                                    .shortcut_text(
+                                        RichText::new(&self.key).monospace().size(12.).color(INK),
+                                    )
+                                    .min_size(Vec2::new(138., 34.)),
                             )
                             .on_hover_text("Select a region or click the highlighted page")
                             .clicked()
                         {
                             action = Some("region")
                         }
-                        ui.label(
-                            RichText::new("///")
-                                .color(MUTED)
-                                .italics()
-                                .strong()
-                                .size(19.),
-                        );
                     });
                 });
             });
@@ -529,10 +535,14 @@ impl Library {
             }
         }
         egui::TopBottomPanel::top("options")
-            .frame(egui::Frame::new().fill(Color32::WHITE).inner_margin(9))
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::WHITE)
+                    .inner_margin(egui::Margin::symmetric(16, 9)),
+            )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.menu_button(RichText::new("▤   Library   ▾").strong(), |ui| {
+                    ui.menu_button(RichText::new("Library   ▾").strong(), |ui| {
                         for r in &self.roots {
                             ui.horizontal(|ui| {
                                 let current = Path::new(r) == self.root;
@@ -572,7 +582,7 @@ impl Library {
                     .response
                     .on_hover_text(self.root.to_string_lossy());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.menu_button("⇅", |ui| {
+                        ui.menu_button("Sort  ▾", |ui| {
                             for (i, s) in ["Newest first", "Oldest first", "Name", "Largest first"]
                                 .iter()
                                 .enumerate()
@@ -636,9 +646,10 @@ impl Library {
             .show(ctx, |ui| {
                 if ids.is_empty() {
                     ui.vertical_centered(|ui| {
-                        ui.add_space((ui.available_height() * 0.32).max(6.));
+                        ui.add_space(((ui.available_height() - 116.) / 2.).max(6.));
+                        let empty = self.query.is_empty() && self.kind == 0;
                         ui.label(
-                            RichText::new(if self.query.is_empty() && self.kind == 0 {
+                            RichText::new(if empty {
                                 "Ready to capture"
                             } else {
                                 "No matching captures"
@@ -647,12 +658,25 @@ impl Library {
                             .strong()
                             .color(INK),
                         );
-                        ui.label(format!(
-                            "Press {} to select a region, or drag images and videos here.",
-                            self.key
-                        ));
-                        if ui.button("Import files…").clicked() {
-                            event = Some("open")
+                        if empty {
+                            ui.colored_label(
+                                MUTED,
+                                format!(
+                                    "Press {} to capture a region or drag files here.",
+                                    self.key
+                                ),
+                            );
+                            ui.add_space(6.);
+                            if ui.button("Import files…").clicked() {
+                                event = Some("open")
+                            }
+                        } else {
+                            ui.colored_label(MUTED, "Try a different name or file type.");
+                            if ui.button("Clear filters").clicked() {
+                                self.query.clear();
+                                self.kind = 0;
+                                self.page = 0;
+                            }
                         }
                     });
                     return;
@@ -750,27 +774,24 @@ impl Library {
                                     }
                                     let base =
                                         path.file_stem().unwrap_or_default().to_string_lossy();
-                                    let limit = ((w - 50.) / 6.2).max(6.) as usize;
-                                    let label = if base.chars().count() > limit {
-                                        format!(
-                                            "{}…",
-                                            base.chars().take(limit - 1).collect::<String>()
-                                        )
-                                    } else {
-                                        base.into_owned()
-                                    };
-                                    p.with_clip_rect(r.shrink(3.)).text(
-                                        r.left_bottom() + Vec2::new(7., -15.),
-                                        Align2::LEFT_CENTER,
+                                    let mut name = egui::text::LayoutJob::simple_singleline(
+                                        base.into_owned(),
+                                        FontId::proportional(13.),
+                                        INK,
+                                    );
+                                    name.wrap =
+                                        egui::text::TextWrapping::truncate_at_width(w - 52.);
+                                    let label = p.layout_job(name);
+                                    p.galley(
+                                        r.left_bottom() + Vec2::new(8., -15. - label.size().y / 2.),
                                         label,
-                                        FontId::proportional(12.),
                                         INK,
                                     );
                                     p.text(
                                         r.right_bottom() - Vec2::new(7., 15.),
                                         Align2::RIGHT_CENTER,
                                         ext(&path).to_uppercase(),
-                                        FontId::proportional(10.),
+                                        FontId::proportional(11.),
                                         MUTED,
                                     );
                                     if response.double_clicked() {
@@ -862,10 +883,11 @@ impl Library {
                     });
                 }
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("///").italics().color(ORANGE).strong());
                     ui.label(
-                        RichText::new(if self.selected.len() > 1 {
+                        RichText::new(if !self.selected.is_empty() {
                             format!("{} selected", self.selected.len())
+                        } else if total == 1 {
+                            "1 capture".into()
                         } else {
                             format!("{total} captures")
                         })

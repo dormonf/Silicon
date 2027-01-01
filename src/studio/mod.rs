@@ -201,6 +201,9 @@ fn skin(ctx: &egui::Context) {
         s.spacing.interact_size.y = 28.;
         s.spacing.button_padding = Vec2::new(9., 5.);
         s.spacing.item_spacing = Vec2::new(7., 6.);
+        s.animation_time = 0.10;
+        s.text_styles
+            .insert(egui::TextStyle::Heading, egui::FontId::proportional(22.));
         s.text_styles
             .insert(egui::TextStyle::Body, egui::FontId::proportional(14.));
         s.text_styles
@@ -340,9 +343,12 @@ impl eframe::App for Studio {
             ctx.send_viewport_cmd(V::Focus);
         }
         if check(&self.hide) || check(&self.quit) {
-            self.flag = None;
-            ctx.send_viewport_cmd(V::Visible(false));
-            ctx.send_viewport_cmd(V::Close);
+            // A hidden GL window can stop receiving the repaint needed for
+            // an egui close. Leave it visible until Windows processes Close.
+            self.closing = true;
+            if self.hwnd.is_null() || unsafe { PostMessageW(self.hwnd, WM_CLOSE, 0, 0) } == 0 {
+                ctx.send_viewport_cmd(V::Close);
+            }
             return;
         }
         if !self.closing && ctx.input(|i| i.viewport().close_requested()) {

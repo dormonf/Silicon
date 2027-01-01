@@ -39,6 +39,14 @@ jobs:
       - name: Verify clean install, first launch, capture and removal
         timeout-minutes: 4
         run: ./.github/check-install.ps1
+      - name: Review synthetic app layouts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: empty-test-layouts
+          path: build/ui-review/*.png
+          retention-days: 1
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: silicon-windows-x64

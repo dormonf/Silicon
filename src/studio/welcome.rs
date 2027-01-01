@@ -112,7 +112,11 @@ impl Picker {
                             }
                         }
                         let label = if first {
-                            "Keep Silicon defaults"
+                            if self.sources.is_empty() {
+                                "Open workspace"
+                            } else {
+                                "Keep Silicon defaults"
+                            }
                         } else {
                             "Cancel"
                         };
@@ -145,27 +149,43 @@ impl Picker {
                         ui.separator();
                     }
                 } else {
-                    ui.heading(if first { "Choose your capture shortcuts" } else { "Import shortcuts" });
+                    ui.heading(if first { "Choose your capture shortcut" } else { "Import shortcuts" });
                     if first {
+                        ui.add_space(4.);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Ctrl + Alt + S").monospace().strong().color(INK).background_color(Color32::from_rgb(255,230,208)));
-                            ui.label("starts a region or window capture.");
+                            for key in ["Ctrl","Alt","S"] {
+                                egui::Frame::new().fill(PAPER).corner_radius(4)
+                                    .stroke(egui::Stroke::new(1., Color32::from_rgb(212,217,224)))
+                                    .inner_margin(egui::Margin::symmetric(9,5)).show(ui, |ui| {
+                                        ui.label(RichText::new(key).strong().monospace().color(INK));
+                                    });
+                            }
+                            ui.add_space(4.);
+                            ui.label("Capture a region or window");
                         });
+                        ui.add_space(6.);
+                        ui.separator();
                     }
                     ui.add_space(6.);
                     if self.sources.is_empty() {
-                        ui.label("No supported screenshot apps were found in their usual folders.");
-                        ui.colored_label(MUTED, "You can assign your own keys in Settings → Shortcuts.");
+                        if first {
+                            ui.label(RichText::new("Your first screenshot").strong().color(INK));
+                            ui.label("Hover over a panel and click to capture it, or drag to select a custom area.");
+                            ui.label("Use Tab to cycle through regions. Press Esc to cancel.");
+                            ui.add_space(8.);
+                        }
+                        ui.colored_label(MUTED, "No other supported capture tools found. Customize keys in Settings → Shortcuts.");
                     } else {
-                        ui.label("Review a tool to read its local shortcuts. Nothing is copied until you choose what to import.");
+                        ui.label(RichText::new("Bring your shortcuts with you").strong().color(INK));
+                        ui.colored_label(MUTED, "Review an app to read its shortcuts. Only the bindings you confirm are copied.");
                         ui.add_space(5.);
                         for (i, source) in self.sources.iter().enumerate() {
-                            egui::Frame::new().fill(PAPER).inner_margin(10).corner_radius(5).show(ui, |ui| {
+                            egui::Frame::new().fill(PAPER).inner_margin(egui::Margin::symmetric(12,6)).corner_radius(5).show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(source.name).strong().color(INK));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if source.available {
-                                            if ui.button("Review shortcuts").clicked() { open = Some(i); }
+                                            if ui.add(egui::Button::new("Review shortcuts").fill(Color32::WHITE)).clicked() { open = Some(i); }
                                         } else {
                                             ui.colored_label(MUTED, "No saved shortcuts found");
                                         }

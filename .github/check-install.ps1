@@ -44,6 +44,10 @@ foreach ($lib in $testLibraries) {
     Copy-Item -LiteralPath $lib.FullName -Destination $appDir
 }
 Write-Host 'Test VM graphics driver is Mesa llvmpipe 26.3.3'
+$stub = Join-Path $env:APPDATA 'Greenshot'
+New-Item -ItemType Directory -Path $stub | Out-Null
+Set-Content -LiteralPath "$stub\Greenshot.ini" -Value @('[Core]', 'RegionHotkey=F9', 'WindowHotkey=Alt + PrintScreen')
+$original = (Get-FileHash -LiteralPath "$stub\Greenshot.ini").Hash
 $tray = Start-Process $app -ArgumentList '--tray' -PassThru -WindowStyle Hidden
 try {
     for ($i=0;$i -lt 100 -and !(Test-Path $ready);$i++) { Start-Sleep -Milliseconds 150 }
@@ -70,6 +74,9 @@ public static class SiliconTestBounds {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out Bounds rect);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wp, IntPtr lp);
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out Bounds rect);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr dc, uint flags);
 }
 '@
     $rect = New-Object SiliconTestBounds+Bounds
@@ -80,6 +87,38 @@ public static class SiliconTestBounds {
     if (![SiliconTestBounds]::GetWindowRect($hwnd, [ref]$rect)) {throw 'No Studio bounds'}
     $focused = [SiliconTestBounds]::GetForegroundWindow() -eq $hwnd
     Write-Host "Studio bounds $($rect.Left),$($rect.Top) to $($rect.Right),$($rect.Bottom) foreground=$focused"
+    # Only render our own generated, empty test fixture. Never export a
+    # desktop capture, a personal profile or any actual captured document.
+    New-Item -ItemType Directory -Path build\ui-review | Out-Null
+    function Save-SiliconFixture([string]$name) {
+        if ($studio.HasExited -or $studio.MainWindowHandle -ne $hwnd -or $studio.Path -ne "$appDir\Silicon.Studio.exe") {throw 'Wrong test window'}
+        if (Test-Path $folder) {
+            if (Get-ChildItem -LiteralPath $folder -File) { throw 'Fixture must be empty' }
+        }
+        $bounds = New-Object SiliconTestBounds+Bounds
+        if (![SiliconTestBounds]::GetClientRect($hwnd,[ref]$bounds)) {throw 'Client bounds unavailable'}
+        $client = [Drawing.Bitmap]::new($bounds.Right,$bounds.Bottom,[Drawing.Imaging.PixelFormat]::Format24bppRgb)
+        $graphics = [Drawing.Graphics]::FromImage($client)
+        $dc = $graphics.GetHdc()
+        try { $drawn = [SiliconTestBounds]::PrintWindow($hwnd,$dc,3) }
+        finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
+        try {
+            if ($drawn -and ($client.GetPixel(210,22).ToArgb() -band 0xffffff) -eq 0x181b20) {
+                $client.Save("$pwd\build\ui-review\$name.png",[Drawing.Imaging.ImageFormat]::Png)
+                Write-Host "Prepared $name test layout"
+            }
+        } finally { $client.Dispose() }
+    }
+    Save-SiliconFixture 'Welcome'
+    # Escape chooses defaults on the new profile. Target this test HWND only.
+    [void][SiliconTestBounds]::PostMessageW($hwnd,0x100,[IntPtr]27,[IntPtr]0x10001)
+    [void][SiliconTestBounds]::PostMessageW($hwnd,0x101,[IntPtr]27,[IntPtr](-1073676287))
+    Start-Sleep -Milliseconds 1400
+    $saved = [xml](Get-Content -LiteralPath "$dir\Settings.xml" -Raw)
+    if ($saved.Preferences.WelcomePending -ne 'false' -or $saved.Preferences.Keys.string[0] -ne 'Ctrl+Alt+S' -or
+        (Get-FileHash -LiteralPath "$stub\Greenshot.ini").Hash -ne $original) {throw 'Default choice failed'}
+    Write-Host 'PASS existing configuration preserved and defaults kept'
+    Save-SiliconFixture 'Library'
     $screen = [Drawing.Bitmap]::new(1,1)
     $g = [Drawing.Graphics]::FromImage($screen)
     $g.CopyFromScreen(($rect.Left + 210),($rect.Top + 55),0,0,$screen.Size)
@@ -120,7 +159,10 @@ public static class SiliconTestBounds {
     if (!$tray.HasExited) { Send-SiliconCommand '--quit' }
     if (!$tray.WaitForExit(10000)) {throw 'Silicon did not quit'}
 }
-if (!$studio.WaitForExit(10000)) {throw 'Workspace did not exit'}
+if (!$studio.WaitForExit(10000)) {
+    $studio.Refresh()
+    throw "Workspace did not exit. Window=$($studio.MainWindowHandle) Responding=$($studio.Responding)"
+}
 foreach ($lib in $testLibraries) {
     $copy = Join-Path $appDir $lib.Name
     if ((Get-FileHash -LiteralPath $copy).Hash -eq (Get-FileHash -LiteralPath $lib.FullName).Hash) {
