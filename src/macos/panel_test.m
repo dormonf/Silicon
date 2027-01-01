@@ -48,7 +48,21 @@ static void waitFor(BOOL (^ready)(void)) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
     assert(ready());
 }
+@interface FixtureUpdater : NSObject <SiliconUpdater>
+@property BOOL installPending;
+@property NSUInteger checks, configurations;
+@end
+@implementation FixtureUpdater
+- (BOOL)startWithBusyCheck:(BOOL (^)(void))busy { return YES; }
+- (NSString *)mode { return @"Check daily and install on quit"; }
+- (void)checkNow { self.checks++; }
+- (void)configure { self.configurations++; }
+@end
+
 static void testMacUpdates(void) {
+    assert(!resetArguments(nil) && !resetArguments(@"org.silicon.fixture"));
+    NSString *appID = @"com.github.gunter1235.silicon";
+    assert(([resetArguments(appID) isEqual:@[ @"reset", @"ScreenCapture", appID ]]));
     NSString *preview = @"macos-v1.1.6-preview.2";
     NSString *final = @"macos-v1.1.6";
     assert(newerMacVersion(@"macos-v1.1.6-preview.10", preview));
@@ -194,6 +208,24 @@ int main(void) {
         [app settings:nil];
         checkUpdateButton(app.library);
         assert(app.library == library && !app.table);
+        FixtureUpdater *updater = [FixtureUpdater new];
+        app.updater = updater;
+        [app settings:nil];
+        NSButton *settingsButton = nil;
+        for (NSView *view in app.library.contentView.subviews)
+            if ([view isKindOfClass:NSButton.class] && view.tag == 6)
+                settingsButton = (NSButton *)view;
+        assert(settingsButton && NSMinY(settingsButton.frame) > 0);
+        [settingsButton performClick:nil];
+        [app checkUpdate:nil];
+        assert(updater.checks == 1 && updater.configurations == 1);
+        app.busy = YES;
+        assert(app.updateBusy);
+        app.busy = NO;
+        app.cleaning = YES;
+        assert(app.updateBusy);
+        app.cleaning = NO;
+        app.updater = nil;
         [app history:nil];
         checkUpdateButton(app.library);
         assert(app.library == library && app.table);

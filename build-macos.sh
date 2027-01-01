@@ -5,8 +5,8 @@ export MACOSX_DEPLOYMENT_TARGET=11.0
 cargo build --release --locked
 dir="${CARGO_TARGET_DIR:-target}/release"
 # Mac releases are independent of the Windows Cargo version. See MACOS.md.
-version=1.1.6
-build=2
+version=1.1.7
+build=3
 tag="macos-v$version-preview.1"
 app="$dir/Silicon.app"
 icons="$dir/Silicon.iconset"
@@ -32,11 +32,21 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$build</string>
 <key>SiliconReleaseTag</key><string>$tag</string>
+<key>SUFeedURL</key><string>https://raw.githubusercontent.com/dormonf/Silicon/main/packaging/macos/appcast.xml</string>
+<key>SUPublicEDKey</key><string>Dn24U9wDbxkg80uFE63/5J42p03qNKKp6GY/e47daoQ=</string>
+<key>SUAutomaticallyUpdate</key><false/>
+<key>SUScheduledCheckInterval</key><integer>86400</integer>
+<key>SUVerifyUpdateBeforeExtraction</key><true/>
+<key>SURequireSignedFeed</key><true/>
+<key>SURequireFeedBundleIdentifier</key><true/>
+<key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
+<key>SUAllowsPackageUpdates</key><false/>
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+./packaging/macos/sparkle.sh "$app"
 codesign --force --sign "${SILICON_SIGN_IDENTITY:--}" "$app/Contents/MacOS/SiliconStudio"
 codesign --force --sign "${SILICON_SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict --deep "$app"
