@@ -274,7 +274,7 @@ fn mark(img: &mut RgbaImage, m: &Mark, font: Option<&FontArc>) {
 pub(super) fn flatten(doc: &Document, font: &FontArc, output: bool) -> Result<RgbaImage, String> {
     flatten_inner(doc, Some(font), output)
 }
-fn flatten_inner(
+pub(super) fn flatten_inner(
     doc: &Document,
     font: Option<&FontArc>,
     output: bool,

@@ -3,6 +3,37 @@ fn main() {
     println!("cargo:rerun-if-changed=app.manifest");
     println!("cargo:rerun-if-changed=Silicon.rc");
     println!("cargo:rerun-if-changed=assets/Silicon.ico");
+    if env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos" {
+        let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+        let target = env::var("TARGET").unwrap();
+        for (binary, source) in [("Silicon", "host"), ("SiliconStudio", "studio")] {
+            let file = format!("src/macos/{source}.m");
+            let object = out.join(format!("{source}.o"));
+            println!("cargo:rerun-if-changed={file}");
+            assert!(Command::new("xcrun")
+                .args([
+                    "clang",
+                    "-target",
+                    &target,
+                    "-fobjc-arc",
+                    "-Wall",
+                    "-O2",
+                    "-c",
+                    &file,
+                    "-o"
+                ])
+                .arg(&object)
+                .status()
+                .expect("Apple command line tools")
+                .success());
+            println!("cargo:rustc-link-arg-bin={binary}={}", object.display());
+        }
+        for framework in ["Cocoa", "Carbon", "ImageIO", "CoreGraphics"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+        println!("cargo:rustc-link-lib=objc");
+        return;
+    }
     if env::var("CARGO_CFG_TARGET_OS").unwrap() != "windows" {
         return;
     }

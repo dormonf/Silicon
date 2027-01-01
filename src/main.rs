@@ -24,7 +24,14 @@ mod update;
 fn main() {
     host::main()
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+#[path = "macos/host.rs"]
+mod mac;
+#[cfg(target_os = "macos")]
+fn main() {
+    mac::run()
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 fn main() {
     eprintln!("Silicon runs on Windows. Use cargo test for the cross-platform image checks.");
 }

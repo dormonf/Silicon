@@ -1,0 +1,18 @@
+# Silicon for macOS (prototype)
+
+Build on an Apple Silicon Mac with the Apple command line tools and stable Rust. Run `./build-macos.sh` and open `target/release/Silicon.app`. The local build is ad hoc signed. macOS may ask for screen recording access again after a rebuild.
+
+Use the camera icon in the menu bar. The default shortcuts use Option and Command with S for a region, W for a window or G for the main display. Change the letters under **Shortcuts…**. The keys use US keyboard positions.
+
+On first capture, allow screen recording for Silicon and relaunch if prompted. The system picker handles interactive selection and Escape. Successful captures go to the clipboard and to **Pictures/Silicon** by default. Change the location with **Choose Folder…**.
+
+Open **History & Studio…** to browse PNGs. Select a tool, drag on the image, then use **Copy** or **Save Copy**. Drag the saved copy's thumbnail into a file drop target to share the annotations. Dragging the original shares the original file.
+
+## Development checks
+
+- Run `cargo test --locked -j 2 -- --test-threads=1 --nocapture` with FFmpeg and FFprobe available.
+- Run `target/release/Silicon.app/Contents/MacOS/SiliconStudio --self-test` in a macOS desktop session to exercise Studio with an offscreen disposable image.
+- Run `target/release/Silicon.app/Contents/MacOS/Silicon --idle-check` for a 130-second idle session with shortcut registration disabled.
+- Test screen recording permission, cancellation, keyboard conflicts, mixed-scale displays, copy and drag to Finder and a local browser file input interactively. Confirm saved edits transfer and the original remains intact.
+
+The menu uses AppKit and Carbon hotkeys. Rust invokes the system screencapture tool and renders the saved shapes through Silicon's existing Studio code. The system picker does not expose first-frame timestamps or Silicon's smart region snapping.
