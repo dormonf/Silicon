@@ -5,11 +5,11 @@ Capture a region, window or display, annotate it in Studio, then paste the image
 | Platform | Download | Guide |
 | --- | --- | --- |
 | Windows x64 | [Installer (.msi)](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.msi) · [Portable ZIP](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.zip) | [Windows setup](#windows) |
-| macOS · Apple Silicon | [Download disk image (.dmg)](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.5-preview.1/Silicon-macOS-arm64.dmg) | [Mac preview setup](#macos) |
+| macOS · Apple Silicon | [Download disk image (.dmg)](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.6-preview.1/Silicon-macOS-arm64.dmg) | [Mac preview setup](#macos) |
 
 ## macOS
 
-**Apple Silicon preview** · [Release notes and SHA-256 checksum](https://github.com/dormonf/Silicon/releases/tag/macos-v1.1.5-preview.1)
+**Apple Silicon preview 1.1.6** · [Release notes and SHA-256 checksum](https://github.com/dormonf/Silicon/releases/tag/macos-v1.1.6-preview.1)
 
 Requires a Mac with an M-series chip. The build targets macOS 11 or later. Intel Macs are unsupported.
 
@@ -21,9 +21,11 @@ Requires a Mac with an M-series chip. The build targets macOS 11 or later. Intel
 3. Click the camera in the menu bar or press **⌥⌘S** (Option–Command–S). When prompted, allow Silicon in **Privacy & Security → Screen & System Audio Recording** (called **Screen Recording** on older systems). Quit and reopen Silicon if asked.
 4. Press **⌥⌘S** again and drag over a region. Silicon saves a PNG and copies it to the clipboard. Use **⌥⌘W** for a window or **⌥⌘G** for the main display.
 
-Click the camera to drag one of your three latest screenshots into an upload field. Double-click a thumbnail to add arrows, boxes or circles in Studio. **Save Copy** keeps the original. Open **History** for older PNGs or **Settings** to change shortcuts, folders and cleanup.
+Click the camera to drag one of your three latest screenshots into an upload field. Double-click a thumbnail to add arrows, boxes or circles in Studio. **Save Copy** keeps the original. Open **History** to browse PNG, JPEG and HEIC images in your screenshot folder. In grid view, drag from the blank margins to select multiple images, then drag them into another app. Choose **Settings** to change shortcuts, region style, folders and cleanup.
 
-Mac preview updates are manual. Quit Silicon and Studio before replacing the app in Applications. See the [Mac guide](MACOS.md) for permissions, cleanup and building from source. The recording, OCR and automatic update features below are Windows-only.
+**Updating from the first preview?** Download the [new disk image](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.6-preview.1/Silicon-macOS-arm64.dmg) manually. Starting with this version, click **Update** at the bottom left of **History** or **Settings** to check for a newer Mac download. Save any edits, quit Silicon and Studio, then drag Silicon into Applications and choose **Replace**. macOS may ask for Screen Recording access again.
+
+See the [Mac guide](MACOS.md) for permissions, cleanup and building from source. The recording, OCR and automatic update features below are Windows-only.
 
 ## Windows
 
