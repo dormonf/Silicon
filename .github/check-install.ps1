@@ -60,12 +60,6 @@ try {
     }
     Write-Host 'PASS first launch, clean library, welcome flag and shortcut registration'
     # The first normal launch must show setup without any extra command.
-    for ($i=0;$i -lt 80;$i++) {
-        $studio = Get-Process -Name 'Silicon.Studio' -ErrorAction SilentlyContinue | Where-Object MainWindowHandle | Select-Object -First 1
-        if ($studio) { break }
-        Start-Sleep -Milliseconds 200
-    }
-    if (!$studio) {throw 'No visible Silicon workspace'}
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -78,10 +72,41 @@ public static class SiliconTestBounds {
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out Bounds rect);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr dc, uint flags);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, string title);
+    private delegate bool Visitor(IntPtr h, IntPtr arg);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor visit, IntPtr arg);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint id);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowTextW(IntPtr h, System.Text.StringBuilder text, int size);
+    // MainWindowHandle can select the transient 16x16 graphics bootstrap window.
+    public static IntPtr Library(uint pid) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, unused) => {
+            GetWindowThreadProcessId(h, out uint owner);
+            if (owner != pid || !IsWindowVisible(h)) return true;
+            var title = new System.Text.StringBuilder(256);
+            GetWindowTextW(h, title, title.Capacity);
+            var bounds = new Bounds();
+            if (title.ToString() != "Silicon" || !GetClientRect(h, ref bounds) ||
+                bounds.Right < 500 || bounds.Bottom < 300) return true;
+            found = h;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
 }
 '@
+    function Wait-SiliconLibrary {
+        for ($i=0;$i -lt 100;$i++) {
+            $process = Get-Process -Name 'Silicon.Studio' -ErrorAction SilentlyContinue |
+                Where-Object { [SiliconTestBounds]::Library($_.Id) -ne [IntPtr]::Zero } | Select-Object -First 1
+            if ($process) { return $process }
+            Start-Sleep -Milliseconds 200
+        }
+        throw 'No visible Silicon library with a usable client area'
+    }
+    $studio = Wait-SiliconLibrary
     $rect = New-Object SiliconTestBounds+Bounds
-    $hwnd = $studio.MainWindowHandle
+    $hwnd = [SiliconTestBounds]::Library($studio.Id)
     [void][SiliconTestBounds]::SetForegroundWindow($hwnd)
     Start-Sleep -Milliseconds 2500
     if (Test-Path "$dir\Studio-error.txt") {throw 'Studio could not render the workspace'}
@@ -92,7 +117,7 @@ public static class SiliconTestBounds {
     # desktop capture, a personal profile or any actual captured document.
     New-Item -ItemType Directory -Path build\ui-review -Force | Out-Null
     function Save-SiliconFixture([string]$name) {
-        if ($studio.HasExited -or $studio.MainWindowHandle -ne $hwnd -or $studio.Path -ne "$appDir\Silicon.Studio.exe") {throw 'Wrong test window'}
+        if ($studio.HasExited -or [SiliconTestBounds]::Library($studio.Id) -ne $hwnd -or $studio.Path -ne "$appDir\Silicon.Studio.exe") {throw 'Wrong test window'}
         if (Test-Path $folder) {
             if (Get-ChildItem -LiteralPath $folder -File) { throw 'Fixture must be empty' }
         }
@@ -136,7 +161,7 @@ public static class SiliconTestBounds {
     }
     Start-Sleep -Milliseconds 550
     $studio.Refresh()
-    if (!$png -or $studio.HasExited -or !$studio.MainWindowHandle) { throw 'Workspace hidden after capture or missing PNG' }
+    if (!$png -or $studio.HasExited -or [SiliconTestBounds]::Library($studio.Id) -ne $hwnd) { throw 'Workspace hidden after capture or missing PNG' }
     $image = [Drawing.Bitmap]::new($png.FullName)
     try {
         # Sample the solid Studio header and orange brand. A blended workspace
@@ -195,13 +220,10 @@ function Test-SiliconWindowLaunch([string]$mode) {
                 }
             }
         }
-        for ($i=0; $i -lt 100; $i++) {
-            $library = Get-Process -Name 'Silicon.Studio' -ErrorAction SilentlyContinue | Where-Object MainWindowHandle | Select-Object -First 1
-            if ($library) { break }
-            Start-Sleep -Milliseconds 150
-        }
+        $library = Wait-SiliconLibrary
         Start-Sleep -Milliseconds 1000
-        if (!$library -or $library.HasExited -or $library.Path -ne "$appDir\Silicon.Studio.exe" -or
+        if ($library.HasExited -or [SiliconTestBounds]::Library($library.Id) -eq [IntPtr]::Zero -or
+            $library.Path -ne "$appDir\Silicon.Studio.exe" -or
             $hostProcess.HasExited -or (Get-Content $ready -First 1) -ne "$($hostProcess.Id)" -or
             ([xml](Get-Content "$dir\Settings.xml" -Raw)).Preferences.WelcomePending -ne 'false' -or
             @(Get-Process -Name 'Silicon.Studio').Count -ne 1) {
