@@ -272,6 +272,49 @@ fn report_readiness(ready: bool) {
     writeln!(step, "form_ready={ready}").unwrap();
 }
 
+#[derive(Debug, Default)]
+struct UpdaterEvidence {
+    first: Option<Duration>,
+    samples: u32,
+    span: Duration,
+    latest_is_updater: bool,
+    saw_form: bool,
+}
+
+impl UpdaterEvidence {
+    fn observe(&mut self, elapsed: Duration, updating: bool, form: bool) {
+        self.saw_form |= form;
+        self.latest_is_updater = updating;
+        if updating {
+            self.samples += 1;
+            self.span = elapsed - *self.first.get_or_insert(elapsed);
+        }
+    }
+
+    fn unavailable(&self) -> bool {
+        !self.saw_form
+            && self.latest_is_updater
+            && self.samples >= 10
+            && self.span >= Duration::from_secs(90)
+    }
+}
+
+#[test]
+fn updater_requires_sustained_evidence_and_never_overrides_a_form() {
+    let mut evidence = UpdaterEvidence::default();
+    for n in 0..10 {
+        evidence.observe(Duration::from_secs(n), true, false);
+    }
+    assert!(!evidence.unavailable());
+    evidence.observe(Duration::from_secs(100), true, false);
+    assert!(evidence.unavailable());
+    evidence.observe(Duration::from_secs(105), false, false);
+    assert!(!evidence.unavailable());
+    evidence.observe(Duration::from_secs(110), true, true);
+    evidence.observe(Duration::from_secs(120), true, false);
+    assert!(!evidence.unavailable());
+}
+
 fn exercise(web: bool, startup_only: bool) {
     for (key, value) in [
         ("GITHUB_ACTIONS", "true"),
@@ -322,13 +365,14 @@ fn exercise(web: bool, startup_only: bool) {
     let mut finished = false;
     let mut attempts = 0;
     let mut startup = false;
-    let mut saw_form_window = false;
-    let mut updater_polls = 0;
+    let mut evidence = UpdaterEvidence::default();
     let mut last = String::new();
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(if startup_only { 125 } else { 40 }) {
         let targets = Targets::collect(screen);
-        let mut state = "no visible app window".to_owned();
+        let mut windows = Vec::new();
+        let mut updating = false;
+        let mut form = false;
         let mut visible = false;
         for &(root, outer) in &targets.windows {
             let pid = if web {
@@ -345,14 +389,32 @@ fn exercise(web: bool, startup_only: bool) {
                 id
             };
             visible = true;
+            // Electron can own auxiliary windows. A wide helper alone is
+            // not a sign-in form. An exposed main window still blocks a
+            // skip even when its UIA provider has failed or has no edits.
+            let center = POINT {
+                x: outer.x + outer.w / 2,
+                y: outer.y + outer.h / 2,
+            };
+            let exposed = targets.window_at(center) == Some((root, outer));
+            let tool = unsafe { GetWindowLongW(root, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0 };
+            let main = outer.w > 440
+                && outer.h >= 240
+                && !tool
+                && (exposed || unsafe { GetForegroundWindow() == root });
+            form |= main;
             let fields = match unsafe { edits(&api, root, outer) } {
                 Ok(fields) => fields,
                 Err(e) => {
-                    state = format!("pid={pid} window={outer:?} UIA HRESULT={:?}", e.code());
+                    windows.push(format!(
+                        "pid={pid} window={outer:?} main={main} UIA HRESULT={:?}",
+                        e.code()
+                    ));
                     continue;
                 }
             };
-            state = format!("pid={pid} window={outer:?} edit bounds and password flags={fields:?}");
+            form |= !fields.is_empty();
+            let mut state = format!("pid={pid} window={outer:?} main={main} exposed={exposed} edit bounds and password flags={fields:?}");
             if !web
                 && fields.is_empty()
                 && (190..=440).contains(&outer.w)
@@ -363,16 +425,17 @@ fn exercise(web: bool, startup_only: bool) {
                 }
                 if let Some(status) = unsafe { startup_status(&api, root) } {
                     state.push_str(&format!(" startup={status}"));
-                    if matches!(
-                        status,
-                        "update failed" | "retrying" | "checking for updates"
-                    ) {
-                        updater_polls += 1;
+                    if exposed
+                        && matches!(
+                            status,
+                            "update failed" | "retrying" | "checking for updates"
+                        )
+                    {
+                        updating = true;
                     }
                 }
-            } else if outer.w > 440 || !fields.is_empty() {
-                saw_form_window = true;
             }
+            windows.push(state.clone());
             let Some(pair) = fields.windows(2).find(|pair| {
                 let [(email, false), (password, true)] = *pair else {
                     return false;
@@ -467,6 +530,14 @@ fn exercise(web: bool, startup_only: bool) {
                 finished = true;
             }
         }
+        if startup_only {
+            evidence.observe(start.elapsed(), updating, form);
+        }
+        let state = if windows.is_empty() {
+            "no visible app window".to_owned()
+        } else {
+            windows.join(" | ")
+        };
         if state != last {
             println!("Discord.exe +{}s {state}", start.elapsed().as_secs());
             last = state;
@@ -475,15 +546,9 @@ fn exercise(web: bool, startup_only: bool) {
     }
     // Only the dedicated startup test may report an unavailable form. The
     // separate signed_out_fields check is strict, with no success-on-timeout.
-    if startup_only
-        && startup
-        && !saw_form_window
-        && updater_polls >= 30
-        && ["checking for updates", "update failed", "retrying"]
-            .iter()
-            .any(|&s| last.ends_with(s))
-    {
-        println!("::warning::SKIP Discord desktop form. Still in updater after {updater_polls} checks. Only desktop startup snapping verified.");
+    println!("Discord desktop startup verified={startup} evidence={evidence:?}");
+    if startup_only && startup && evidence.unavailable() {
+        println!("::warning::SKIP Discord desktop form. Still in updater after {} checks. Only desktop startup snapping verified.", evidence.samples);
         report_readiness(false);
         return;
     }
