@@ -1,0 +1,42 @@
+# Silicon for macOS (prototype)
+
+Build on an Apple Silicon Mac with the Apple command line tools and stable Rust. Run `./build-macos.sh` and open `target/release/Silicon.app`. The build renders the Windows Silicon design from Icon.ps1 at native Mac icon sizes. The local build is ad hoc signed. macOS may ask for screen recording access again after a rebuild.
+
+The welcome guide shows the capture shortcuts and your save location. Choose **Use This Folder** for the current folder (initially **Pictures/Silicon**) or **Choose Folder…** to change it. Changing folders leaves earlier files in place. Reopen the guide under **Settings → Show Guide**.
+
+Use the camera icon in the menu bar. The default shortcuts use Option and Command with S for a region, W for a window or G for the main display. Change the letters under **Settings → Shortcuts…**. The keys use US keyboard positions.
+
+On first capture, allow screen recording for Silicon and relaunch if prompted. The system picker handles interactive selection and Escape. Successful captures go to the clipboard and to **Pictures/Silicon** by default. Change the location with **Settings → Choose Folder…**.
+
+Click the menu bar camera to see up to three recent PNGs from your folder, newest first. Drag directly to a website or app that accepts files. Double-click to edit that image in Studio. Click a capture action to hide the panel before selection. To include the panel, use the keyboard shortcut while it’s open.
+
+**History** and **Settings** share a window. Switch pages from the left sidebar. Browse older images in History, drag to share or double-click a row to open Studio. Select a tool, drag on the image, then use **Copy** or **Save Copy**. Drag the saved copy's thumbnail into a file drop target to share the annotations. Dragging the original shares the original file.
+
+## Existing screenshot folders
+
+Choose an existing folder in the welcome guide or **Settings → Choose Folder…**. History and Studio read visible, regular PNG files directly from that folder, newest modification first. Reinstalling the app does not require an import or a Silicon database. Keep the image folder and select it again if needed. Subfolders, symlinks, hidden files and other formats such as JPEG and HEIC are skipped. Files from other apps have no Silicon cleanup marker and stay outside automatic cleanup.
+
+## Development checks
+
+- Run `xcrun clang -fobjc-arc -Wall -Werror src/macos/panel_test.m -framework Cocoa -framework Carbon -framework CoreGraphics -framework ImageIO -o /tmp/silicon-panel-test && /tmp/silicon-panel-test` in a Mac desktop session to exercise recent image ordering, drag items, shortcut dispatch, double-click routing and sidebar navigation.
+
+- Run `xcrun clang -fobjc-arc -Wall -Werror src/macos/folder_test.m -framework Cocoa -framework Carbon -framework CoreGraphics -framework ImageIO -o /tmp/silicon-folder-test && /tmp/silicon-folder-test` to check folder selection with isolated preferences.
+
+- Run `cargo test --locked -j 2 -- --test-threads=1 --nocapture` with FFmpeg and FFprobe available.
+- Run `target/release/Silicon.app/Contents/MacOS/SiliconStudio --self-test` in a macOS desktop session to exercise Studio with an offscreen disposable image.
+- Run `target/release/Silicon.app/Contents/MacOS/Silicon --idle-check` for a 130-second idle session with shortcut registration disabled.
+- Test screen recording permission, cancellation, keyboard conflicts, mixed-scale displays, copy and drag to Finder and a local browser file input interactively. Confirm saved edits transfer and the original remains intact.
+
+The menu uses AppKit and Carbon hotkeys. Rust invokes the system screencapture tool and renders the saved shapes through Silicon's existing Studio code. The system picker does not expose first-frame timestamps or Silicon's smart region snapping.
+
+## Automatic cleanup
+
+Use **Settings → Cleanup…** in the camera menu. **Keep forever** is the default. Select 7, 14, 30, 90 or a custom whole number of days (1–36,500). Saving a shorter interval can immediately move eligible files to Trash. The same setting follows the active folder. Silicon checks at launch, when settings or folders change, after Studio exits and daily while running.
+
+Only original PNG captures marked by this version of Silicon are eligible. Use **Pin** in Studio to keep one indefinitely. Unpinning restores the original age. Edited copies, unmarked files, earlier screenshots and files whose identity or modification metadata changed are excluded. On filesystems without extended attributes, captures are kept. Silicon never empties Trash.
+
+## Local build permissions
+
+Use **Settings → Check Access…** to check the running copy. If macOS lists an enabled older build, quit Silicon, remove just its stale entry from Screen & System Audio Recording, add the current app and reopen it. The optional launch argument `--request-screen-access` asks macOS for access without taking a screenshot.
+
+Local builds default to ad hoc signing. For repeat development builds, set `SILICON_SIGN_IDENTITY` to the same installed Apple development signing identity before running `./build-macos.sh`.
