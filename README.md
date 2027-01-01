@@ -10,6 +10,16 @@ New installations save to **Pictures\\Silicon** and reuse any existing Silicon p
 
 Silicon is a local screenshot and recording utility. Both the tray app and the on-demand Studio application are written in Rust. The interface uses white, charcoal and orange. Windows supplies accessibility, OCR, speech and sharing services. Recording and conversion use the external FFmpeg tools.
 
+## Automatic updates
+
+**Upgrading from 1.0.0?** Quit Silicon once and run the [latest MSI](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.msi). For a portable copy, replace the four application files using the [latest ZIP](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.zip). Keep using the same installation type.
+
+Starting with 1.1.0, the public Windows x64 app checks GitHub for a stable release once a day while the tray is running. No login, scheduled task or separate updater installation is needed. Silicon downloads a signed description of the current release, verifies it with the built-in public key, then checks the SHA-256 digest of the matching package. The updater sends no screenshots, preferences or shortcuts. Windows may still display an unknown-publisher warning during manual installation.
+
+- Leave Silicon in the tray and close the workspace, pinned images, editors and settings when convenient. Automatic installation waits for Studio to close, captures to finish and at least ten seconds without keyboard or mouse input. The tray restarts on its own.
+- Under **Settings → Updates**, choose **Check for updates** to install an available update when Silicon is free. To opt out of background checks, clear **Keep Silicon up to date automatically** and save. Manual checks still work.
+- The MSI updates through Windows Installer. Portable copies need a writable local folder with both executables together. If a download fails, Silicon retries later. Check **Settings → Updates** for the latest status.
+
 ## Select regions across applications
 
 Press your capture shortcut and move over the area you want. The outline previews exactly what a click will capture. Hold the pointer briefly to let the app report nested regions. The lens shows the type of target and how many choices are available. The workspace stays visible during screenshots. Move it aside if you want to capture what's behind it.
@@ -74,6 +84,8 @@ Choose audio inputs, camera and frame rate under **Settings → Recording**, the
 Video requires local FFmpeg and FFprobe. Camera, sound devices, Windows speech recognizers and OCR language packs depend on the machine. Android capture requires ADB on PATH and an already authorized device. Silicon uses visible SDR pixels. HDR precision and protected surfaces are unsupported. The application has its own project format and does not provide Screenpresso Cloud, proprietary .presso layers or vendor publishing connectors.
 
 ## Build, Cloud checks and recovery
+
+The default local migration build does not contact the update channel. See [publishing updates](.github/UPDATES.md) for the release workflow and signing instructions.
 
 The tray executable is **Silicon.exe**. The second Rust binary, **SiliconStudio.exe**, is packaged as **Silicon.Studio.exe** to preserve the existing launcher and rollback behavior. The tray starts it only when needed. There is no C# application, WPF runtime or ZXing DLL dependency. PowerShell scripts handle building, packaging and per-user installation.
 

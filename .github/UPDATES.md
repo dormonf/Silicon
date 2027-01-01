@@ -1,0 +1,11 @@
+# Publishing Silicon updates
+
+Only public Windows x64 builds with the `distribution` feature check for updates. Keep the MSI upgrade code, package names and release tag format stable. The version in Cargo.toml sets the Windows resources, MSI version and updater comparison.
+
+1. Set a newer three-part numeric version in Cargo.toml and update the Silicon entry in Cargo.lock. Windows Installer limits the fields to 255, 255 and 65535.
+2. Run **Windows release candidate** on the reviewed main commit. Verify its exact head, both test suites, the public WinHTTP redirect check, the MSI install and capture check, and both update paths. The upgrade simulation uses an ephemeral signing key and a local feed in a separate copy of the source. The production packages are created before that copy.
+3. Download only the successful run's `silicon-windows-x64` artifact into a new folder. Compare the MSI and ZIP hashes with the packaging log and SHA256SUMS.txt. Review the package contents and versions. Use the same source commit for signing.
+4. On the publisher's Windows profile, run `.\.github\sign-update.ps1 -Directory <artifact-folder>` in PowerShell. This writes Silicon-Update.json using the dedicated Windows CNG signing key. The private key stays on the publishing machine. The public key in `src/update/public-key.txt` is an ECDSA P-256 public blob.
+5. Create a draft GitHub release targeting that commit, tagged `vMAJOR.MINOR.PATCH`. Attach Silicon-Windows-x64.msi, Silicon-Windows-x64.zip, SHA256SUMS.txt and Silicon-Update.json. Check each uploaded digest against the local file before publishing the draft as the latest stable release. Verify the public latest download links.
+
+The signature covers the ASCII lines `Silicon Windows x64 stable`, version without the v, lowercase MSI SHA-256, and lowercase ZIP SHA-256, each terminated by LF. The updater verifies the ECDSA signature over SHA-256 using Windows CNG, then fetches the package at the matching release tag and verifies the digest again before installing. No private keys or release credentials belong in CI. Keep the publisher profile available. To rotate keys, use the old key to authorize a release containing the new verification key. Losing the old key requires a manual upgrade for existing users.
