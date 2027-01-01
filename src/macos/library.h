@@ -1,5 +1,40 @@
 #import <Cocoa/Cocoa.h>
 #import <ImageIO/ImageIO.h>
+// ImageIO's PNG thumbnails leave several megabytes of scattered buffers behind. Drawing the
+// picture once at a small size does not. Rotated, damaged or very large files return NULL.
+static CGImageRef smallPNG(CGImageSourceRef src, CGFloat side) {
+    CFStringRef type = CGImageSourceGetType(src);
+    if (!type || !CFEqual(type, CFSTR("public.png")))
+        return NULL;
+    NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL));
+    NSNumber *turned = info[(id)kCGImagePropertyOrientation];
+    double w = [info[(id)kCGImagePropertyPixelWidth] doubleValue],
+           h = [info[(id)kCGImagePropertyPixelHeight] doubleValue],
+           depth = [info[(id)kCGImagePropertyDepth] doubleValue];
+    if ((turned && turned.intValue != 1) || w < 1 || h < 1 || w * h * depth / 2 > 96e6)
+        return NULL;
+    CGImageRef full = CGImageSourceCreateImageAtIndex(
+        src, 0, (__bridge CFDictionaryRef) @{(id)kCGImageSourceShouldCache : @NO});
+    if (!full)
+        return NULL;
+    double scale = MIN(1, side / MAX(w, h));
+    CGRect r = CGRectMake(0, 0, MAX(1, round(w * scale)), MAX(1, round(h * scale)));
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef c = CGBitmapContextCreate(NULL, r.size.width, r.size.height, 8, 0, space,
+                                           (CGBitmapInfo)kCGImageAlphaPremultipliedFirst |
+                                               kCGBitmapByteOrder32Host);
+    CGColorSpaceRelease(space);
+    CGImageRef image = NULL;
+    if (c) {
+        CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
+        CGContextDrawImage(c, r, full);
+        if (CGImageSourceGetStatusAtIndex(src, 0) == kCGImageStatusComplete)
+            image = CGBitmapContextCreateImage(c);
+        CGContextRelease(c);
+    }
+    CGImageRelease(full);
+    return image;
+}
 static NSImage *thumbnail(NSURL *url) {
     CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
     if (!src)
@@ -10,8 +45,10 @@ static NSImage *thumbnail(NSURL *url) {
         (id)kCGImageSourceShouldCacheImmediately : @YES,
         (id)kCGImageSourceThumbnailMaxPixelSize : @320
     };
-    CGImageRef image = CGImageSourceCreateThumbnailAtIndex(
-        src, CGImageSourceGetPrimaryImageIndex(src), (__bridge CFDictionaryRef)options);
+    CGImageRef image = smallPNG(src, 320);
+    if (!image)
+        image = CGImageSourceCreateThumbnailAtIndex(src, CGImageSourceGetPrimaryImageIndex(src),
+                                                    (__bridge CFDictionaryRef)options);
     CFRelease(src);
     if (!image)
         return nil;
@@ -31,7 +68,7 @@ static NSCache<NSString *, NSImage *> *thumbnailCache(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
       cache = [NSCache new];
-      cache.totalCostLimit = 12 << 20;
+      cache.totalCostLimit = 4 << 20;
     });
     return cache;
 }
