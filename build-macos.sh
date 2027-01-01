@@ -5,7 +5,11 @@ export MACOSX_DEPLOYMENT_TARGET=11.0
 cargo build --release --locked
 dir="${CARGO_TARGET_DIR:-target}/release"
 app="$dir/Silicon.app"
-mkdir -p "$app/Contents/MacOS"
+icons="$dir/Silicon.iconset"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$icons"
+xcrun clang -fobjc-arc -Wall -Werror src/macos/icon.m -framework Cocoa -o "$dir/silicon-icon"
+"$dir/silicon-icon" "$icons"
+iconutil -c icns "$icons" -o "$app/Contents/Resources/Silicon.icns"
 # Replace by rename so an open editor can finish using its original executable.
 for binary in Silicon SiliconStudio; do
     destination="$app/Contents/MacOS/$binary"
@@ -16,6 +20,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Silicon</string>
+<key>CFBundleIconFile</key><string>Silicon.icns</string>
 <key>CFBundleName</key><string>Silicon</string>
 <key>CFBundleIdentifier</key><string>com.github.gunter1235.silicon</string>
 <key>CFBundlePackageType</key><string>APPL</string>

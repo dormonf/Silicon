@@ -140,6 +140,36 @@ int main(void) {
         [app history:nil];
         assert(app.library == library && app.table);
         [app.library close];
+        // Simulate reinstalling into an existing folder without a Silicon index.
+        NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        for (int i = 0; i < 2000; i++) {
+            NSString *name = [NSString stringWithFormat:@"Prior app %d.PNG", i];
+            assert([png writeToFile:[app.folder stringByAppendingPathComponent:name]
+                         atomically:NO]);
+        }
+        NSString *nested = [app.folder stringByAppendingPathComponent:@"Older"];
+        assert([fm createDirectoryAtPath:nested
+             withIntermediateDirectories:NO
+                              attributes:nil
+                                   error:nil]);
+        assert([png writeToFile:[nested stringByAppendingPathComponent:@"nested.png"]
+                     atomically:NO]);
+        assert([png writeToFile:[app.folder stringByAppendingPathComponent:@".hidden.png"]
+                     atomically:NO]);
+        NSData *jpg = [bitmap representationUsingType:NSBitmapImageFileTypeJPEG properties:@{}];
+        assert([jpg writeToFile:[app.folder stringByAppendingPathComponent:@"other.jpg"]
+                     atomically:NO]);
+        PanelFixture *fresh = [PanelFixture new];
+        fresh.folder = app.folder;
+        [fresh history:nil];
+        waitFor(^BOOL {
+          return fresh.files.count == 2005;
+        });
+        assert(fresh.table.numberOfRows == 2005);
+        assert([fresh.files.firstObject.lastPathComponent hasPrefix:@"Prior app"]);
+        assert([fresh.files.lastObject.lastPathComponent isEqual:@"Sample 0.png"]);
+        assert(thumbnail(fresh.files.firstObject) && thumbnail(fresh.files.lastObject));
+        [fresh.library close];
         assert([fm removeItemAtPath:app.folder error:nil]);
         puts("Panel fixture passed");
     }

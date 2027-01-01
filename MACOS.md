@@ -1,6 +1,6 @@
 # Silicon for macOS (prototype)
 
-Build on an Apple Silicon Mac with the Apple command line tools and stable Rust. Run `./build-macos.sh` and open `target/release/Silicon.app`. The local build is ad hoc signed. macOS may ask for screen recording access again after a rebuild.
+Build on an Apple Silicon Mac with the Apple command line tools and stable Rust. Run `./build-macos.sh` and open `target/release/Silicon.app`. The build renders the Windows Silicon design from Icon.ps1 at native Mac icon sizes. The local build is ad hoc signed. macOS may ask for screen recording access again after a rebuild.
 
 The welcome guide shows the capture shortcuts and your save location. Choose **Use This Folder** for the current folder (initially **Pictures/Silicon**) or **Choose Folder…** to change it. Changing folders leaves earlier files in place. Reopen the guide under **Settings → Show Guide**.
 
@@ -11,6 +11,10 @@ On first capture, allow screen recording for Silicon and relaunch if prompted. T
 Click the menu bar camera to see up to three recent PNGs from your folder, newest first. Drag directly to a website or app that accepts files. Double-click to edit that image in Studio. Click a capture action to hide the panel before selection. To include the panel, use the keyboard shortcut while it’s open.
 
 **History** and **Settings** share a window. Switch pages from the left sidebar. Browse older images in History, drag to share or double-click a row to open Studio. Select a tool, drag on the image, then use **Copy** or **Save Copy**. Drag the saved copy's thumbnail into a file drop target to share the annotations. Dragging the original shares the original file.
+
+## Existing screenshot folders
+
+Choose an existing folder in the welcome guide or **Settings → Choose Folder…**. History and Studio read visible, regular PNG files directly from that folder, newest modification first. Reinstalling the app does not require an import or a Silicon database. Keep the image folder and select it again if needed. Subfolders, symlinks, hidden files and other formats such as JPEG and HEIC are skipped. Files from other apps have no Silicon cleanup marker and stay outside automatic cleanup.
 
 ## Development checks
 

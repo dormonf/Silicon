@@ -294,8 +294,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
 - (NSAlert *)guide {
     NSArray *letters = [self.preferences arrayForKey:@"CaptureKeys"] ?: @[ @"S", @"W", @"G" ];
     NSAlert *alert = [NSAlert new];
-    alert.icon = [NSImage imageWithSystemSymbolName:@"camera.viewfinder"
-                           accessibilityDescription:@"Silicon"];
+    alert.icon = NSApp.applicationIconImage;
     alert.messageText = @"Welcome to Silicon";
     alert.informativeText =
         @"Look for the camera in your menu bar. Here’s how to get your first screenshot.";
