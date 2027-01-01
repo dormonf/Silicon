@@ -4,12 +4,14 @@ cd "$(dirname "$0")"
 export MACOSX_DEPLOYMENT_TARGET=11.0
 cargo build --release --locked
 dir="${CARGO_TARGET_DIR:-target}/release"
+version=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
 app="$dir/Silicon.app"
 icons="$dir/Silicon.iconset"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$icons"
 xcrun clang -fobjc-arc -Wall -Werror src/macos/icon.m -framework Cocoa -o "$dir/silicon-icon"
 "$dir/silicon-icon" "$icons"
 iconutil -c icns "$icons" -o "$app/Contents/Resources/Silicon.icns"
+python3 packaging/macos/notices.py "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
 # Replace by rename so an open editor can finish using its original executable.
 for binary in Silicon SiliconStudio; do
     destination="$app/Contents/MacOS/$binary"
@@ -24,7 +26,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>Silicon</string>
 <key>CFBundleIdentifier</key><string>com.github.gunter1235.silicon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
