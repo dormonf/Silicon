@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 export MACOSX_DEPLOYMENT_TARGET=11.0
 cargo build --release --locked
 dir="${CARGO_TARGET_DIR:-target}/release"
+version=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
 app="$dir/Silicon.app"
 icons="$dir/Silicon.iconset"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$icons"
@@ -24,7 +25,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>Silicon</string>
 <key>CFBundleIdentifier</key><string>com.github.gunter1235.silicon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>

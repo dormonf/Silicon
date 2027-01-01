@@ -1,4 +1,4 @@
-# Silicon for macOS (prototype)
+# Silicon for macOS (Apple Silicon preview)
 
 Build on an Apple Silicon Mac with the Apple command line tools and stable Rust. Run `./build-macos.sh` and open `target/release/Silicon.app`. The build renders the Windows Silicon design from Icon.ps1 at native Mac icon sizes. The local build is ad hoc signed. macOS may ask for screen recording access again after a rebuild.
 
@@ -40,3 +40,20 @@ Only original PNG captures marked by this version of Silicon are eligible. Use *
 Use **Settings → Check Access…** to check the running copy. If macOS lists an enabled older build, quit Silicon, remove just its stale entry from Screen & System Audio Recording, add the current app and reopen it. The optional launch argument `--request-screen-access` asks macOS for access without taking a screenshot.
 
 Local builds default to ad hoc signing. For repeat development builds, set `SILICON_SIGN_IDENTITY` to the same installed Apple development signing identity before running `./build-macos.sh`.
+
+## Build a preview disk image
+
+On an Apple Silicon Mac with the build tools above, use a Python virtual environment for the packager. People installing the finished DMG do not need Python, Rust or Homebrew.
+
+```sh
+python3 -m venv build/venv-dmg
+. build/venv-dmg/bin/activate
+python3 -m pip install dmgbuild==1.6.5
+./package-macos.sh
+```
+
+The script builds in a temporary directory, renders standard and Retina Finder artwork, creates a compressed read-only disk image and checks the Applications link. It copies the app out to a temporary location, verifies both signatures and runs the offscreen Studio fixture before writing the DMG and its SHA-256 file to `dist/`. Run it in a logged-in desktop session.
+
+For preview releases, create a separate GitHub prerelease from the tested commit with a tag like `macos-v1.1.5-preview.1`. Attach both files, verify their published hashes and update the versioned Mac links in README.md. Leave Windows Latest and its signed update manifest untouched. Do not mark a Mac-only release as Latest.
+
+The default build is ad hoc signed. A production release needs [Developer ID signing and notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), including the hardened runtime, a trusted timestamp and verification of the stapled ticket. The preview script does not perform these steps.

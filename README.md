@@ -1,4 +1,31 @@
-# Silicon for Windows
+# Silicon
+
+Capture a region, window or display, annotate it in Studio, then paste the image or drag the file into another app. Screenshots stay in a folder you choose.
+
+| Platform | Download | Guide |
+| --- | --- | --- |
+| Windows x64 | [Installer (.msi)](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.msi) · [Portable ZIP](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.zip) | [Windows setup](#windows) |
+| macOS · Apple Silicon | [Download disk image (.dmg)](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.5-preview.1/Silicon-macOS-arm64.dmg) | [Mac preview setup](#macos) |
+
+## macOS
+
+**Apple Silicon preview** · [Release notes and SHA-256 checksum](https://github.com/dormonf/Silicon/releases/tag/macos-v1.1.5-preview.1)
+
+Requires a Mac with an M-series chip. The build targets macOS 11 or later. Intel Macs are unsupported.
+
+> [!IMPORTANT]
+> This preview is ad hoc signed and has not been notarized by Apple. macOS may block the first launch. If you trust the download and see an unverified developer warning, follow [Apple’s instructions for opening an app](https://support.apple.com/en-us/102445). Do not override a malware or damaged-app warning.
+
+1. Open **Silicon-macOS-arm64.dmg** and drag **Silicon** onto **Applications**.
+2. Eject the disk image. Open **Silicon** from **Applications** and choose a screenshot folder. The default is **Pictures/Silicon**.
+3. Click the camera in the menu bar or press **⌥⌘S** (Option–Command–S). When prompted, allow Silicon in **Privacy & Security → Screen & System Audio Recording** (called **Screen Recording** on older systems). Quit and reopen Silicon if asked.
+4. Press **⌥⌘S** again and drag over a region. Silicon saves a PNG and copies it to the clipboard. Use **⌥⌘W** for a window or **⌥⌘G** for the main display.
+
+Click the camera to drag one of your three latest screenshots into an upload field. Double-click a thumbnail to add arrows, boxes or circles in Studio. **Save Copy** keeps the original. Open **History** for older PNGs or **Settings** to change shortcuts, folders and cleanup.
+
+Mac preview updates are manual. Quit Silicon and Studio before replacing the app in Applications. See the [Mac guide](MACOS.md) for permissions, cleanup and building from source. The recording, OCR and automatic update features below are Windows-only.
+
+## Windows
 
 **[Download the Windows x64 installer](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.msi)** · [ZIP](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.zip) · [Release notes and checksums](https://github.com/dormonf/Silicon/releases/latest)
 
@@ -14,9 +41,9 @@ On a new profile, press **Ctrl+Alt+S** to capture a region. The first launch off
 
 New installations save to **Pictures\\Silicon** and reuse any existing Silicon profile. Right-click the tray icon and choose **Quit Silicon** to exit. Uninstall through Windows Settings or delete the extracted ZIP folder. Captures, settings and projects are preserved.
 
-Silicon is a local screenshot and recording utility. Both the tray app and the on-demand Studio application are written in Rust. The interface uses white, charcoal and orange. Windows supplies accessibility, OCR, speech and sharing services. Recording and conversion use the external FFmpeg tools.
+On Windows, Silicon also records video. Both the tray app and the on-demand Studio application are written in Rust. The interface uses white, charcoal and orange. Windows supplies accessibility, OCR, speech and sharing services. Recording and conversion use the external FFmpeg tools.
 
-## Automatic updates
+### Automatic updates
 
 **Upgrading from 1.0.0?** Quit Silicon once and run the [latest MSI](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.msi). For a portable copy, replace the four application files using the [latest ZIP](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.zip). Keep using the same installation type.
 
@@ -30,7 +57,7 @@ No login, scheduled task or separate updater installation is needed. Silicon dow
 - Under **Settings → Updates**, choose **Check for updates** to install an available update when Silicon is free. To opt out of background checks, clear **Keep Silicon up to date automatically** and save. Manual checks still work.
 - The MSI updates through Windows Installer. Portable copies need a writable local folder with both executables together. If a download fails, Silicon retries later. Check **Settings → Updates** for the latest status.
 
-## Select regions across applications
+### Select regions across applications
 
 Press your capture shortcut and move over the area you want. The outline previews exactly what a click will capture. Hold the pointer briefly to let the app report nested regions. The lens shows the type of target and how many choices are available. The workspace stays visible during screenshots. Move it aside if you want to capture what's behind it.
 
@@ -54,7 +81,7 @@ Silicon combines native Windows child rectangles, UI Automation roles, scrollabi
 
 The hover and click behavior follows Screenpresso's [all-in-one capture instructions](https://www.screenpresso.com/docs/ScreenpressoHelp.pdf#page=15) and its [description of title-bar selection](https://www.screenpresso.com/releases/screenpresso-2-1-10/). Silicon uses its own hit testing and ranking. The references describe the interaction without publishing the underlying algorithm.
 
-## Shortcuts in the optional F24 migration profile
+### Shortcuts in the optional F24 migration profile
 
 These bindings apply to the original migration build. The public installer and ZIP start with only **Ctrl+Alt+S** assigned to Region or window. The same binding stops a recording.
 
@@ -70,13 +97,13 @@ These bindings apply to the original migration build. The public installer and Z
 
 Open Silicon from Start or left-click its tray icon. Right-click the icon for commands. Closing the workspace exits that window and leaves the tray running. **Quit Silicon** releases shortcuts. Settings supports 19 action bindings. Click to record a shortcut or enter a combination. Backspace clears a binding. Conflicts with Windows or other apps appear in the workspace.
 
-## Profile and storage
+### Profile and storage
 
 An upgrade reuses `%LOCALAPPDATA%\Silicon\Settings.xml`. Existing captures stay in Pictures\Screenpresso. The reviewed profile saves timestamped PNGs and copies to the clipboard, with no sound, editor popup or mouse pointer. The workspace opens at 670 × 480 where the saved position is visible. The default export location is Downloads. No capture is shared automatically. The app can also import supported preferences from the previous profile on first use. Account credentials and vendor licenses are outside the import.
 
 A new capture receives a unique name. The last selection and video region are separate. Editable projects retain the original image and layers privately under `%LOCALAPPDATA%\Silicon\Edits`. Older Silicon projects can be read when their saved image matches. Recycling the image may leave the project and its original pixels in this folder. Keep it private.
 
-## Workspace and editing
+### Workspace and editing
 
 - Double-click to open an image or video. Search by name with **Ctrl+F**. Use Ctrl or Shift to select several captures. The library shows 120 items per page. Sort by date, name or size. **F** toggles a favorite. **F5** refreshes.
 - Use **Ctrl+C** for a picture, **Ctrl+Shift+C** for files, **Ctrl+V** to paste and **Ctrl+O** to import. Drag files in or out. Use the Library menu to change folders. Removing a library entry leaves its files intact.
@@ -85,7 +112,7 @@ A new capture receives a unique name. The last selection and video region are se
 - Use solid **Redact** for confidential details. Windows OCR can suggest private text regions. Review the entire image before sharing. OCR can miss sensitive text. Share only flattened copies. The Share command opens the Windows chooser.
 - Use the **•••** menu for OCR, QR and barcode recognition, file actions, printing and guide creation. Arrange selected images, enter captions and export HTML, Word, PDF or animated GIF. GIF frames contain the images alone. PDF uses a built-in Latin font with limited caption length and replaces unsupported characters. Use HTML or DOCX for long or multilingual text.
 
-## Scrolling and media
+### Scrolling and media
 
 For automatic scrolling, select just the scrolling content. Avoid animated overlays and fixed toolbars. Keep the target unobstructed. Use Esc or the floating control to finish. For manual or horizontal capture, scroll down or right with overlap, press **F8** or **Add frame**, then finish. If seams repeat or alignment fails, try shorter steps.
 
@@ -93,7 +120,7 @@ Choose audio inputs, camera and frame rate under **Settings → Recording**, the
 
 Video requires local FFmpeg and FFprobe. Camera, sound devices, Windows speech recognizers and OCR language packs depend on the machine. Android capture requires ADB on PATH and an already authorized device. Silicon uses visible SDR pixels. HDR precision and protected surfaces are unsupported. The application has its own project format and does not provide Screenpresso Cloud, proprietary .presso layers or vendor publishing connectors.
 
-## Build, Cloud checks and recovery
+### Build, Cloud checks and recovery
 
 The default local migration build does not contact the update channel. See [publishing updates](.github/UPDATES.md) for the release workflow and signing instructions.
 
