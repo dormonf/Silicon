@@ -6,6 +6,7 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos" {
         let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
         let target = env::var("TARGET").unwrap();
+        println!("cargo:rerun-if-changed=src/macos/retention.h");
         for (binary, source) in [("Silicon", "host"), ("SiliconStudio", "studio")] {
             let file = format!("src/macos/{source}.m");
             let object = out.join(format!("{source}.o"));

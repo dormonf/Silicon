@@ -20,3 +20,15 @@ Open **History & Studio…** to browse PNGs. Select a tool, drag on the image, t
 - Test screen recording permission, cancellation, keyboard conflicts, mixed-scale displays, copy and drag to Finder and a local browser file input interactively. Confirm saved edits transfer and the original remains intact.
 
 The menu uses AppKit and Carbon hotkeys. Rust invokes the system screencapture tool and renders the saved shapes through Silicon's existing Studio code. The system picker does not expose first-frame timestamps or Silicon's smart region snapping.
+
+## Automatic cleanup
+
+Use **Automatic Cleanup…** in the camera menu. **Keep forever** is the default. Select 7, 14, 30, 90 or a custom whole number of days (1–36,500). Saving a shorter interval can immediately move eligible files to Trash. The same setting follows the active folder. Silicon checks at launch, when settings or folders change, after Studio exits and daily while running.
+
+Only original PNG captures marked by this version of Silicon are eligible. Use **Pin** in Studio to keep one indefinitely. Unpinning restores the original age. Edited copies, unmarked files, earlier screenshots and files whose identity or modification metadata changed are excluded. On filesystems without extended attributes, captures are kept. Silicon never empties Trash.
+
+## Local build permissions
+
+Use **Screen Recording Access…** to check the running copy. If macOS lists an enabled older build, quit Silicon, remove just its stale entry from Screen & System Audio Recording, add the current app and reopen it. The optional launch argument `--request-screen-access` asks macOS for access without taking a screenshot.
+
+Local builds default to ad hoc signing. For repeat development builds, set `SILICON_SIGN_IDENTITY` to the same installed Apple development signing identity before running `./build-macos.sh`.

@@ -1,5 +1,7 @@
+#import "retention.h"
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
+extern bool silicon_expired(uint64_t, uint64_t, int64_t);
 extern int silicon_capture(int, const char *);
 static NSString *const keys = @"ASDFGHJKLQWERTYUIOPZXCVBNM";
 static const UInt32 codes[] = {0,  1,  2,  3,  5,  4,  38, 40, 37, 12, 13, 14, 15,
@@ -16,7 +18,9 @@ static void message(NSString *text) {
 @property NSStatusItem *item;
 @property NSArray *actions;
 @property NSString *folder;
-@property BOOL busy;
+@property BOOL busy, cleaning, asked;
+@property NSTimer *cleanupTimer;
+@property NSTextField *customDays;
 @property NSTask *studio;
 - (void)capture:(NSInteger)mode;
 @end
@@ -126,6 +130,8 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     [self.item.menu addItem:NSMenuItem.separatorItem];
     [self add:@"History & Studio…" action:@selector(history:)];
     [self add:@"Choose Folder…" action:@selector(choose:)];
+    [self add:@"Automatic Cleanup…" action:@selector(cleanupSettings:)];
+    [self add:@"Screen Recording Access…" action:@selector(permission:)];
     [self add:@"Shortcuts…" action:@selector(shortcuts:)];
     [self.item.menu addItem:NSMenuItem.separatorItem];
     [self add:@"Quit Silicon" action:@selector(quit:)];
@@ -142,11 +148,149 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     // A saved path, including the default, doubles as the onboarding flag.
     if (![[self preferences] stringForKey:@"CaptureFolder"])
         [self welcome];
+    [self scheduleCleanup];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--request-screen-access"] &&
+        !CGPreflightScreenCaptureAccess()) {
+        self.asked = YES;
+        CGRequestScreenCaptureAccess();
+    }
     EventTypeSpec event = {kEventClassKeyboard, kEventHotKeyPressed};
     if (InstallApplicationEventHandler(keyPressed, 1, &event, (__bridge void *)self, NULL) == noErr)
         [self bind];
     else
         message(@"Global shortcuts are unavailable. Use the capture menu.");
+}
+- (void)permission:(id)sender {
+    BOOL allowed = CGPreflightScreenCaptureAccess();
+    if (allowed) {
+        message(@"Screen recording access is enabled for this build of Silicon.");
+        return;
+    }
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"This copy of Silicon needs screen recording access.";
+    alert.informativeText = @"In Privacy & Security → Screen & System Audio Recording, allow "
+                            @"Silicon. If it’s already enabled, remove the old Silicon entry and "
+                            @"add this copy from Finder. Quit and reopen Silicon after the change.";
+    [alert addButtonWithTitle:@"Open Settings"];
+    [alert addButtonWithTitle:@"Show App in Finder"];
+    [alert addButtonWithTitle:@"Cancel"];
+    [NSApp activateIgnoringOtherApps:YES];
+    NSModalResponse answer = [alert runModal];
+    if (answer == NSAlertFirstButtonReturn)
+        [NSWorkspace.sharedWorkspace
+            openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?"
+                                         @"Privacy_ScreenCapture"]];
+    else if (answer == NSAlertSecondButtonReturn)
+        [NSWorkspace.sharedWorkspace
+            activateFileViewerSelectingURLs:@[ NSBundle.mainBundle.bundleURL ]];
+}
+- (void)selectAge:(NSPopUpButton *)menu {
+    self.customDays.enabled = menu.selectedTag == -1;
+}
+- (void)cleanupSettings:(id)sender {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Automatic cleanup";
+    alert.informativeText = @"Move expired Silicon captures in the current folder to Trash on "
+                            @"saving this setting, at launch and daily. Pinned captures, edited copies and "
+                            @"unmarked files stay. Cleanup waits while Studio is open.";
+    NSView *row = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 315, 34)];
+    NSPopUpButton *choices = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 2, 165, 28)
+                                                        pullsDown:NO];
+    NSInteger days = [self.preferences integerForKey:@"KeepDays"];
+    for (NSNumber *n in @[ @0, @7, @14, @30, @90, @(-1) ]) {
+        NSInteger d = n.integerValue;
+        [choices addItemWithTitle:d == 0  ? @"Keep forever"
+                                  : d < 0 ? @"Custom…"
+                                          : [NSString stringWithFormat:@"%ld days", (long)d]];
+        choices.lastItem.tag = d;
+    }
+    if (![choices selectItemWithTag:days])
+        [choices selectItemWithTag:-1];
+    self.customDays = [NSTextField textFieldWithString:@(days > 0 ? days : 30).stringValue];
+    self.customDays.frame = NSMakeRect(174, 5, 76, 24);
+    self.customDays.accessibilityLabel = @"Custom days";
+    NSTextField *label = [NSTextField labelWithString:@"days"];
+    label.frame = NSMakeRect(256, 7, 54, 20);
+    choices.target = self;
+    choices.action = @selector(selectAge:);
+    [self selectAge:choices];
+    [row addSubview:choices];
+    [row addSubview:self.customDays];
+    [row addSubview:label];
+    alert.accessoryView = row;
+    [alert addButtonWithTitle:@"Save"];
+    [alert addButtonWithTitle:@"Cancel"];
+    [NSApp activateIgnoringOtherApps:YES];
+    while ([alert runModal] == NSAlertFirstButtonReturn) {
+        NSInteger selected = choices.selectedTag;
+        if (selected == -1) {
+            NSString *text = self.customDays.stringValue;
+            selected = text.integerValue;
+            if (selected < 1 || selected > 36500 ||
+                [text rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet]
+                        .location != NSNotFound) {
+                message(@"Enter a whole number from 1 to 36,500 days.");
+                continue;
+            }
+        }
+        [self.preferences setInteger:selected forKey:@"KeepDays"];
+        [self scheduleCleanup];
+        break;
+    }
+    self.customDays = nil;
+}
+- (void)scheduleCleanup {
+    [self.cleanupTimer invalidate];
+    self.cleanupTimer = nil;
+    if ([self.preferences integerForKey:@"KeepDays"] <= 0)
+        return;
+    [self sweep];
+    self.cleanupTimer = [NSTimer scheduledTimerWithTimeInterval:86400
+                                                        repeats:YES
+                                                          block:^(NSTimer *timer) {
+                                                            [self sweep];
+                                                          }];
+    self.cleanupTimer.tolerance = 300;
+}
+- (BOOL)moveToTrash:(NSURL *)url {
+    return [NSFileManager.defaultManager trashItemAtURL:url resultingItemURL:nil error:nil];
+}
+- (void)sweep {
+    NSInteger days = [self.preferences integerForKey:@"KeepDays"];
+    if (days <= 0 || self.studio.running || self.cleaning)
+        return;
+    NSString *folder = self.folder;
+    self.cleaning = YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      NSFileManager *fm = NSFileManager.defaultManager;
+      NSArray *files = [fm contentsOfDirectoryAtURL:[NSURL fileURLWithPath:folder isDirectory:YES]
+                         includingPropertiesForKeys:@[]
+                                            options:NSDirectoryEnumerationSkipsHiddenFiles
+                                              error:nil];
+      uint64_t now = (uint64_t)NSDate.date.timeIntervalSince1970;
+      for (NSURL *url in files)
+          @autoreleasepool {
+              CaptureMarker m;
+              if (!readCapture(url, &m) || m.pinned || !silicon_expired(m.seconds, now, days))
+                  continue;
+              __block BOOL stop;
+              dispatch_sync(dispatch_get_main_queue(), ^{
+                stop = self.studio.running || ![self.folder isEqual:folder] ||
+                       [self.preferences integerForKey:@"KeepDays"] != days;
+              });
+              if (stop)
+                  break;
+              CaptureMarker check;
+              if (readCapture(url, &check) && !memcmp(&check, &m, sizeof m)) {
+                  if (![self moveToTrash:url])
+                      NSLog(@"Silicon could not move an expired capture to Trash. It was left in "
+                            @"place.");
+              }
+          }
+      dispatch_async(dispatch_get_main_queue(), ^{
+        self.cleaning = NO;
+      });
+    });
 }
 - (void)quit:(id)sender {
     [NSApp terminate:nil];
@@ -160,7 +304,8 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     [alert addButtonWithTitle:@"Choose Folder…"];
     [NSApp activateIgnoringOtherApps:YES];
     while (YES) {
-        NSString *path = [alert runModal] == NSAlertFirstButtonReturn ? self.folder : [self pickFolder];
+        NSString *path =
+            [alert runModal] == NSAlertFirstButtonReturn ? self.folder : [self pickFolder];
         if (path && [self saveFolder:path])
             return;
     }
@@ -179,8 +324,8 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
 }
 - (void)choose:(id)sender {
     NSString *path = [self pickFolder];
-    if (path)
-        [self saveFolder:path];
+    if (path && [self saveFolder:path])
+        [self sweep];
 }
 - (NSUserDefaults *)preferences {
     return NSUserDefaults.standardUserDefaults;
@@ -195,7 +340,10 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
 - (BOOL)prepareFolder:(NSString *)path {
     NSError *error = nil;
     NSFileManager *fm = NSFileManager.defaultManager;
-    if (![fm createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:&error] ||
+    if (![fm createDirectoryAtPath:path
+            withIntermediateDirectories:YES
+                             attributes:nil
+                                  error:&error] ||
         ![fm isWritableFileAtPath:path] || ![fm isReadableFileAtPath:path]) {
         message(error.localizedDescription ?: @"Choose a folder Silicon can read and write.");
         return NO;
@@ -216,6 +364,12 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         URLByAppendingPathComponent:@"SiliconStudio"];
     task.arguments = @[ self.folder ];
     NSError *error = nil;
+    __weak SiliconMenu *weakSelf = self;
+    task.terminationHandler = ^(NSTask *finished) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf sweep];
+      });
+    };
     if (![task launchAndReturnError:&error])
         message(error.localizedDescription);
     else
@@ -229,11 +383,18 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         return;
     self.busy = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()) {
-          message(@"Allow Silicon in System Settings → Privacy & Security → Screen & System Audio "
-                  @"Recording, then reopen Silicon.");
-          self.busy = NO;
-          return;
+      if (!CGPreflightScreenCaptureAccess()) {
+          if (!self.asked) {
+              self.asked = YES;
+              if (!CGRequestScreenCaptureAccess()) {
+                  self.busy = NO;
+                  return;
+              }
+          } else {
+              [self permission:nil];
+              self.busy = NO;
+              return;
+          }
       }
       if (![self prepareFolder:self.folder]) {
           self.busy = NO;
@@ -247,6 +408,8 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
                                                                         substringToIndex:12]]];
       dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         int result = silicon_capture((int)mode, path.fileSystemRepresentation);
+        if (result == 1)
+            markCapture([NSURL fileURLWithPath:path]);
         NSData *png = result == 1 ? [NSData dataWithContentsOfFile:path] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
           self.busy = NO;

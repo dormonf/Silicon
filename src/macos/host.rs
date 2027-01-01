@@ -140,3 +140,22 @@ fn explicit_modes_only() {
     assert_eq!(flags(2).unwrap(), ["-m"]);
     assert!(flags(3).is_none());
 }
+
+// The OS adapter verifies ownership and moves eligible files to Trash.
+#[no_mangle]
+extern "C" fn silicon_expired(modified: u64, now: u64, days: i64) -> bool {
+    (1..=36500).contains(&days) && now.saturating_sub(modified) >= days as u64 * 86400
+}
+
+#[test]
+fn retention_requires_a_valid_explicit_age() {
+    for days in [7, 14, 30, 90, 33, 36500] {
+        let boundary = 100 + days as u64 * 86400;
+        assert!(silicon_expired(100, boundary, days));
+        assert!(!silicon_expired(100, boundary - 1, days));
+        assert!(!silicon_expired(boundary, 100, days));
+    }
+    for days in [-1, 0, 36501] {
+        assert!(!silicon_expired(0, u64::MAX, days));
+    }
+}

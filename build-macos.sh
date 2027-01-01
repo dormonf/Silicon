@@ -20,7 +20,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-codesign --force --sign - "$app/Contents/MacOS/SiliconStudio"
-codesign --force --sign - "$app"
+codesign --force --sign "${SILICON_SIGN_IDENTITY:--}" "$app/Contents/MacOS/SiliconStudio"
+codesign --force --sign "${SILICON_SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict --deep "$app"
 echo "$app"

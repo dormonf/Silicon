@@ -1,3 +1,4 @@
+#import "retention.h"
 #import <Cocoa/Cocoa.h>
 #import <ImageIO/ImageIO.h>
 typedef struct {
@@ -135,6 +136,7 @@ static NSImage *thumbnail(NSURL *url) {
 @property NSURL *folder, *current;
 @property NSArray<NSURL *> *files;
 @property NSTextField *status;
+@property NSButton *pinButton;
 @property dispatch_source_t watcher;
 @property BOOL refreshing;
 @property NSDate *loaded;
@@ -176,6 +178,7 @@ static NSImage *thumbnail(NSURL *url) {
             [self load:self.files[row]];
     } else if (!self.canvas.marks.length) {
         self.current = nil;
+        self.pinButton.enabled = NO;
         self.canvas.image = nil;
         self.canvas.needsDisplay = YES;
     }
@@ -194,6 +197,7 @@ static NSImage *thumbnail(NSURL *url) {
     self.canvas.drawing = NO;
     self.canvas.needsDisplay = YES;
     self.current = url;
+    [self updatePin];
     self.loaded = [NSFileManager.defaultManager attributesOfItemAtPath:url.path error:nil]
                       .fileModificationDate;
     self.window.title = url.lastPathComponent;
@@ -274,6 +278,24 @@ static NSImage *thumbnail(NSURL *url) {
     self.status.stringValue =
         [p setData:data forType:NSPasteboardTypePNG] ? @"Copied PNG" : @"Copy failed";
 }
+- (void)updatePin {
+    CaptureMarker m;
+    BOOL managed = readCapture(self.current, &m);
+    self.pinButton.enabled = managed;
+    self.pinButton.title = managed && m.pinned ? @"Unpin" : @"Pin";
+    self.pinButton.toolTip = managed ? @"Keep a pinned capture out of automatic cleanup"
+                                     : @"This file is excluded from automatic cleanup";
+}
+- (void)pin:(id)sender {
+    CaptureMarker m;
+    if (!readCapture(self.current, &m) || !pinCapture(self.current, !m.pinned))
+        self.status.stringValue = @"Could not update the pin.";
+    else
+        self.status.stringValue = m.pinned
+                                      ? @"Unpinned. Your cleanup setting applies."
+                                      : @"Pinned. Automatic cleanup will keep this screenshot.";
+    [self updatePin];
+}
 - (void)save:(id)sender {
     NSData *data = self.png;
     if (!data)
@@ -332,7 +354,7 @@ static NSImage *thumbnail(NSURL *url) {
     self.window.title = @"Silicon Studio";
     self.window.delegate = self;
     self.window.releasedWhenClosed = NO;
-    self.window.minSize = NSMakeSize(730, 420);
+    self.window.minSize = NSMakeSize(790, 420);
     NSView *root = self.window.contentView;
     self.table = [NSTableView new];
     self.table.headerView = nil;
@@ -358,12 +380,15 @@ static NSImage *thumbnail(NSURL *url) {
                                                 target:self
                                                 action:@selector(tool:)];
     tools.selectedSegment = 0;
+    self.pinButton = [NSButton buttonWithTitle:@"Pin" target:self action:@selector(pin:)];
+    self.pinButton.enabled = NO;
     NSStackView *bar = [NSStackView stackViewWithViews:@[
-        tools, [NSButton buttonWithTitle:@"Undo" target:self action:@selector(undo:)],
+        tools, self.pinButton,
+        [NSButton buttonWithTitle:@"Undo" target:self action:@selector(undo:)],
         [NSButton buttonWithTitle:@"Copy" target:self action:@selector(copyImage:)],
         [NSButton buttonWithTitle:@"Save Copy" target:self action:@selector(save:)]
     ]];
-    bar.frame = NSMakeRect(210, 573, 490, 34);
+    bar.frame = NSMakeRect(210, 573, 555, 34);
     bar.autoresizingMask = NSViewMinYMargin;
     [root addSubview:bar];
     self.status = [NSTextField labelWithString:@""];
