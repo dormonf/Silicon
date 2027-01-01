@@ -17,7 +17,9 @@ cleanup() {
 trap cleanup EXIT
 rustc --edition 2021 -O perf/macos/health.rs -o "$work/health"
 xcrun clang -O2 -fobjc-arc -Wall -Werror perf/macos/browse.m -framework Cocoa -framework Carbon \
-    -framework CoreGraphics -framework ImageIO -o "$work/browse"
+    -framework CoreGraphics -framework ImageIO -framework QuartzCore -o "$work/browse"
+xcrun clang -O2 -fobjc-arc -Wall -Werror perf/macos/overlay.m -framework Cocoa \
+    -framework QuartzCore -o "$work/overlay"
 mkdir "$work/photos"
 "$work/browse" --prepare "$work/photos" > "$work/browse.txt"
 
@@ -31,6 +33,12 @@ fi
 settled=$((SECONDS + 60))
 failed=0
 "$work/browse" "$work/photos" >> "$work/browse.txt" || failed=1
+if "$work/overlay" > "$work/overlay-ms.txt"; then
+    "$work/health" latency "$work/overlay-ms.txt" > "$work/overlay.txt" 2>&1 || failed=1
+else
+    echo "UNMEASURED: no display refresh was reported" > "$work/overlay.txt"
+    failed=1
+fi
 sleep $((settled > SECONDS ? settled - SECONDS : 0))
 if [[ -n "$baseline" ]]; then
     "$work/health" idle "$base" > "$work/base.txt" 2>&1 & measuring=$!
@@ -60,7 +68,11 @@ fi
     cat "$work/browse.txt"
     echo
     echo "$studio"
-    echo "UNMEASURED: shortcut to visible overlay (target 100 ms)"
+    echo
+    echo "Silicon region selector, start to first visible frame (limit 100 ms)"
+    cat "$work/overlay.txt"
+    echo
+    echo "UNMEASURED: first frame of the macOS region picker, and shortcut delivery by macOS"
     echo '```'
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 exit "$failed"

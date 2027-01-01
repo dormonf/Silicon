@@ -162,47 +162,6 @@ static void render(CGImageRef image, NSData *marks) {
 }
 @end
 
-// Pictures only. The file name is available to assistive technology.
-@interface GridItem : NSCollectionViewItem
-@end
-@implementation GridItem
-- (void)loadView {
-    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 160, 160)];
-    box.wantsLayer = YES;
-    box.layer.cornerRadius = 8;
-    ThumbnailView *picture =
-        [[ThumbnailView alloc] initWithFrame:NSInsetRect(box.bounds, 8, 8)];
-    picture.imageScaling = NSImageScaleProportionallyUpOrDown;
-    picture.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [picture unregisterDraggedTypes];
-    [box addSubview:picture];
-    self.imageView = picture;
-    self.view = box;
-    [self highlight];
-}
-- (void)setSelected:(BOOL)selected {
-    [super setSelected:selected];
-    [self highlight];
-}
-- (void)highlight {
-    self.view.layer.borderWidth = self.selected ? 3 : 0;
-    self.view.layer.borderColor = NSColor.controlAccentColor.CGColor;
-    self.view.layer.backgroundColor =
-        [NSColor.labelColor colorWithAlphaComponent:self.selected ? .14 : .05].CGColor;
-}
-@end
-@interface LibraryGrid : NSCollectionView
-@property(copy) void (^onDelete)(void);
-@end
-@implementation LibraryGrid
-- (void)keyDown:(NSEvent *)event {
-    if (isDeleteKey(event))
-        self.onDelete();
-    else
-        [super keyDown:event];
-}
-@end
-
 @interface Studio
     : NSObject <NSApplicationDelegate, NSTableViewDelegate, NSTableViewDataSource, NSWindowDelegate,
                 NSCollectionViewDataSource, NSCollectionViewDelegate>
@@ -241,17 +200,11 @@ static void render(CGImageRef image, NSData *marks) {
 }
 - (void)refresh {
     NSError *error = nil;
-    NSSet *chosen = [NSSet setWithArray:self.gridSelection];
+    NSArray *chosen = self.gridSelection;
     self.files = libraryFiles(self.folder, &error);
     self.refreshing = YES;
     [self.table reloadData];
-    [self.grid reloadData];
-    NSMutableSet *paths = [NSMutableSet set];
-    [self.files enumerateObjectsUsingBlock:^(NSURL *url, NSUInteger i, BOOL *stop) {
-      if ([chosen containsObject:url])
-          [paths addObject:[NSIndexPath indexPathForItem:i inSection:0]];
-    }];
-    self.grid.selectionIndexPaths = paths;
+    reloadGrid(self.grid, self.files, chosen);
     NSInteger row = self.current ? [self.files indexOfObject:self.current] : NSNotFound;
     if (row == NSNotFound && !self.held && self.files.count)
         row = 0;
@@ -508,11 +461,7 @@ static void render(CGImageRef image, NSData *marks) {
     [self refresh];
 }
 - (NSArray<NSURL *> *)gridSelection {
-    NSMutableIndexSet *rows = [NSMutableIndexSet indexSet];
-    for (NSIndexPath *path in self.grid.selectionIndexPaths)
-        if (path.item < self.files.count)
-            [rows addIndex:path.item];
-    return [self.files objectsAtIndexes:rows] ?: @[];
+    return chosenFiles(self.grid, self.files);
 }
 - (void)removeSelected:(id)sender {
     [self remove:!self.gridScroll.hidden ? self.gridSelection
@@ -521,7 +470,6 @@ static void render(CGImageRef image, NSData *marks) {
 }
 - (void)selectAll:(id)sender {
     [self.grid selectAll:sender];
-    [self summarize];
 }
 - (void)showGrid:(BOOL)grid {
     self.layout.selectedSegment = grid;
@@ -547,11 +495,7 @@ static void render(CGImageRef image, NSData *marks) {
 }
 - (NSCollectionViewItem *)collectionView:(NSCollectionView *)view
      itemForRepresentedObjectAtIndexPath:(NSIndexPath *)path {
-    NSCollectionViewItem *item = [view makeItemWithIdentifier:@"picture" forIndexPath:path];
-    NSURL *url = self.files[path.item];
-    showThumbnail((ThumbnailView *)item.imageView, url);
-    item.imageView.accessibilityLabel = url.lastPathComponent;
-    return item;
+    return gridItem(view, path, self.files[path.item]);
 }
 - (void)collectionView:(NSCollectionView *)view
     didSelectItemsAtIndexPaths:(NSSet<NSIndexPath *> *)paths {
@@ -683,26 +627,13 @@ static void render(CGImageRef image, NSData *marks) {
     scroll.autoresizingMask = NSViewHeightSizable;
     [root addSubview:scroll];
     self.sidebar = scroll;
-    NSCollectionViewFlowLayout *flow = [NSCollectionViewFlowLayout new];
-    flow.itemSize = NSMakeSize(160, 160);
-    flow.minimumInteritemSpacing = flow.minimumLineSpacing = 12;
-    flow.sectionInset = NSEdgeInsetsMake(8, 20, 20, 20);
-    self.grid = [[LibraryGrid alloc] initWithFrame:NSMakeRect(0, 0, 960, 532)];
-    self.grid.collectionViewLayout = flow;
-    self.grid.dataSource = self;
-    self.grid.delegate = self;
-    self.grid.selectable = self.grid.allowsMultipleSelection = YES;
-    self.grid.backgroundColors = @[ NSColor.windowBackgroundColor ];
-    [self.grid registerClass:GridItem.class forItemWithIdentifier:@"picture"];
-    [self.grid setDraggingSourceOperationMask:NSDragOperationCopy forLocal:NO];
+    self.grid = libraryGrid(self, @selector(openPicture:), 160);
+    self.grid.onSelect = ^{
+      [owner summarize];
+    };
     self.grid.onDelete = ^{
       [owner removeSelected:nil];
     };
-    NSClickGestureRecognizer *twice =
-        [[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(openPicture:)];
-    twice.numberOfClicksRequired = 2;
-    twice.delaysPrimaryMouseButtonEvents = NO;
-    [self.grid addGestureRecognizer:twice];
     self.gridScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 34, 960, 532)];
     self.gridScroll.hasVerticalScroller = YES;
     self.gridScroll.documentView = self.grid;
@@ -720,16 +651,7 @@ static void render(CGImageRef image, NSData *marks) {
     tools.selectedSegment = 0;
     self.pinButton = [NSButton buttonWithTitle:@"Pin" target:self action:@selector(pin:)];
     self.pinButton.enabled = NO;
-    self.layout = [NSSegmentedControl
-        segmentedControlWithImages:@[
-            [NSImage imageWithSystemSymbolName:@"sidebar.left" accessibilityDescription:@"Editor"],
-            [NSImage imageWithSystemSymbolName:@"square.grid.2x2" accessibilityDescription:@"Grid"]
-        ]
-                      trackingMode:NSSegmentSwitchTrackingSelectOne
-                            target:self
-                            action:@selector(switchLayout:)];
-    [self.layout setToolTip:@"Editor" forSegment:0];
-    [self.layout setToolTip:@"Grid" forSegment:1];
+    self.layout = layoutSwitch(self, @selector(switchLayout:), @"Editor", @"sidebar.left");
     NSButton * (^button)(NSString *, SEL, NSString *, NSString *) =
         ^NSButton *(NSString *title, SEL action, NSString *key, NSString *tip) {
           NSButton *b = [NSButton buttonWithTitle:title target:self action:action];

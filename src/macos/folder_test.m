@@ -5,6 +5,7 @@ bool silicon_expired(uint64_t modified, uint64_t now, int64_t days) {
     return days == 30 && now > modified + 30 * 86400;
 }
 int silicon_capture(int mode, const char *path) { abort(); }
+int silicon_capture_area(double x, double y, double w, double h, const char *path) { abort(); }
 
 @interface TestMenu : SiliconMenu
 @property NSMutableDictionary *store;
