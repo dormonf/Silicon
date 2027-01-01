@@ -205,6 +205,7 @@ static void render(CGImageRef image, NSData *marks) {
     self.refreshing = YES;
     [self.table reloadData];
     reloadGrid(self.grid, self.files, chosen);
+    [self.grid updateSelectionButton:self.selectAll];
     NSInteger row = self.current ? [self.files indexOfObject:self.current] : NSNotFound;
     if (row == NSNotFound && !self.held && self.files.count)
         row = 0;
@@ -226,6 +227,7 @@ static void render(CGImageRef image, NSData *marks) {
         [self summarize];
 }
 - (void)summarize {
+    [self.grid updateSelectionButton:self.selectAll];
     NSUInteger picked = self.grid.selectionIndexPaths.count;
     self.status.stringValue =
         !self.gridScroll.hidden && picked
@@ -468,9 +470,6 @@ static void render(CGImageRef image, NSData *marks) {
                  : self.current          ? @[ self.current ]
                                          : @[]];
 }
-- (void)selectAll:(id)sender {
-    [self.grid selectAll:sender];
-}
 - (void)showGrid:(BOOL)grid {
     self.layout.selectedSegment = grid;
     self.gridScroll.hidden = !grid;
@@ -627,14 +626,14 @@ static void render(CGImageRef image, NSData *marks) {
     scroll.autoresizingMask = NSViewHeightSizable;
     [root addSubview:scroll];
     self.sidebar = scroll;
-    self.grid = libraryGrid(self, @selector(openPicture:), 160);
+    self.grid = libraryGrid(self, @selector(openPicture:), 160, 24);
     self.grid.onSelect = ^{
       [owner summarize];
     };
     self.grid.onDelete = ^{
       [owner removeSelected:nil];
     };
-    self.gridScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 34, 960, 532)];
+    self.gridScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 34, 960, 539)];
     self.gridScroll.hasVerticalScroller = YES;
     self.gridScroll.documentView = self.grid;
     self.gridScroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -662,7 +661,8 @@ static void render(CGImageRef image, NSData *marks) {
         };
     self.saveButton = button(@"Save", @selector(save:), @"s", nil);
     self.saveButton.enabled = NO;
-    self.selectAll = button(@"Select All", @selector(selectAll:), @"a", @"Select every image (⌘A)");
+    self.selectAll = button(@"Select All", @selector(toggleSelection:), @"", nil);
+    self.selectAll.target = self.grid;
     NSButton *undo = button(@"Undo", @selector(undo:), @"z", @"Undo the last shape (⌘Z)");
     NSButton *copy = button(@"Copy", @selector(copyImage:), @"c", @"Copy the image (⌘C)");
     NSButton *saveCopy = button(@"Save Copy", @selector(saveCopy:), @"", @"Keep the original");
@@ -972,7 +972,13 @@ static void render(CGImageRef image, NSData *marks) {
     self.trash = ^BOOL(NSURL *url, NSError **error) {
       return NO;
     };
-    [self selectAll:nil];
+    [self.selectAll performClick:nil];
+    CHECK([self.selectAll.title isEqual:@"Deselect All"]);
+    [self.grid selectAll:nil];
+    CHECK(self.gridSelection.count == 4);
+    [self.selectAll performClick:nil];
+    CHECK(!self.gridSelection.count && [self.selectAll.title isEqual:@"Select All"]);
+    [self.selectAll performClick:nil];
     CHECK(self.gridSelection.count == 4);
     [self removeSelected:nil];
     CHECK(self.files.count == 4 && [self.status.stringValue containsString:@"could not be moved"]);

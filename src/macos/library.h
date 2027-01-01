@@ -191,10 +191,30 @@ static inline BOOL isDeleteKey(NSEvent *event) {
 }
 @end
 @interface LibraryGrid : NSCollectionView
+- (void)updateSelectionButton:(NSButton *)button;
+- (void)toggleSelection:(id)sender;
 @property(copy) void (^onDelete)(void);
 @property(copy) void (^onSelect)(void);
 @end
 @implementation LibraryGrid
+- (BOOL)allSelected {
+    NSUInteger selected = self.selectionIndexPaths.count;
+    return selected && selected == [self numberOfItemsInSection:0];
+}
+- (void)updateSelectionButton:(NSButton *)button {
+    button.enabled = [self numberOfItemsInSection:0] > 0;
+    button.title = self.allSelected ? @"Deselect All" : @"Select All";
+}
+// Only the button toggles. Repeated Command-A should keep everything selected.
+- (void)toggleSelection:(id)sender {
+    if (!self.allSelected) {
+        [self selectAll:sender];
+        return;
+    }
+    [self deselectAll:sender];
+    if (self.onSelect)
+        self.onSelect();
+}
 // Neither app has an Edit menu to supply Select All.
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
     if (self.window.firstResponder == self &&
@@ -231,11 +251,11 @@ static inline BOOL isDeleteKey(NSEvent *event) {
         [super keyDown:event];
 }
 @end
-static inline LibraryGrid *libraryGrid(id owner, SEL open, CGFloat side) {
+static inline LibraryGrid *libraryGrid(id owner, SEL open, CGFloat side, CGFloat margin) {
     NSCollectionViewFlowLayout *flow = [NSCollectionViewFlowLayout new];
     flow.itemSize = NSMakeSize(side, side);
     flow.minimumInteritemSpacing = flow.minimumLineSpacing = 12;
-    flow.sectionInset = NSEdgeInsetsMake(8, 8, 20, 8);
+    flow.sectionInset = NSEdgeInsetsMake(20, margin, 22, margin);
     LibraryGrid *grid = [[LibraryGrid alloc] initWithFrame:NSMakeRect(0, 0, 400, 400)];
     grid.collectionViewLayout = flow;
     grid.dataSource = owner;

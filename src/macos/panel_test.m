@@ -394,6 +394,15 @@ int main(void) {
         fresh.agree = NO;
         [fresh showGrid:YES];
         [fresh.library.contentView layoutSubtreeIfNeeded];
+        // These points used to hit the window background outside the scroll view.
+        NSView *content = fresh.library.contentView;
+        for (NSValue *value in @[ [NSValue valueWithPoint:NSMakePoint(174, 200)],
+                                  [NSValue valueWithPoint:NSMakePoint(694, 200)],
+                                  [NSValue valueWithPoint:NSMakePoint(400, 382)] ]) {
+            NSPoint point = value.pointValue;
+            assert([content hitTest:point] == fresh.grid);
+            assert(![fresh.grid indexPathForItemAtPoint:[fresh.grid convertPoint:point fromView:content]]);
+        }
         NSUInteger shown = fresh.files.count;
         assert([fresh.grid numberOfItemsInSection:0] == shown);
         assert(!fresh.gridButtons.lastObject.enabled && !fresh.historyTargets.count);
@@ -418,8 +427,21 @@ int main(void) {
           return fresh.files.count == shown - 2;
         });
         assert(![fm fileExistsAtPath:pictures[1].path]);
-        [fresh selectPictures:nil];
+        NSButton *all = fresh.gridButtons.firstObject;
+        assert([all.title isEqual:@"Select All"]);
+        [all performClick:nil];
         assert(fresh.historyTargets.count == shown - 2 && fresh.gridButtons.lastObject.enabled);
+        assert([all.title isEqual:@"Deselect All"]);
+        [fresh.grid selectAll:nil];
+        assert(fresh.historyTargets.count == shown - 2);
+        [all performClick:nil];
+        assert(!fresh.historyTargets.count && !fresh.gridButtons.lastObject.enabled);
+        assert([all.title isEqual:@"Select All"]);
+        // A selection made directly in the grid should also flip the button.
+        fresh.grid.selectionIndexes = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, shown - 2)];
+        [fresh collectionView:fresh.grid didSelectItemsAtIndexPaths:fresh.grid.selectionIndexPaths];
+        assert([all.title isEqual:@"Deselect All"]);
+        [all performClick:nil];
         [fresh showGrid:NO];
         // Delete All: cancel, failure, then everything except pinned shots and subfolders.
         NSURL *pinnedShot = [root URLByAppendingPathComponent:@"Pinned.png"];

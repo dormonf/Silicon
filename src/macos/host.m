@@ -855,7 +855,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         self.layout = layoutSwitch(self, @selector(switchLayout:), @"List", @"list.bullet");
         self.layout.frame = NSMakeRect(606, 421, 86, 28);
         [root addSubview:self.layout];
-        NSButton *all = actionButton(root, @"Select All", NSMakeRect(388, 388, 98, 32), self,
+        NSButton *all = actionButton(root, @"Select All", NSMakeRect(378, 388, 108, 32), self,
                                      @selector(selectPictures:));
         NSButton *trash = actionButton(root, @"Delete", NSMakeRect(494, 388, 78, 32), self,
                                        @selector(removeHistory:));
@@ -894,7 +894,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         scroll.hasVerticalScroller = YES;
         [root addSubview:scroll];
         self.listScroll = scroll;
-        self.grid = libraryGrid(self, @selector(openPicture:), 148);
+        self.grid = libraryGrid(self, @selector(openPicture:), 148, 32);
         self.grid.menu = menu;
         self.grid.onSelect = ^{
           [owner updateHint];
@@ -902,7 +902,8 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         self.grid.onDelete = ^{
           [owner removeFiles:chosenFiles(owner.grid, owner.files)];
         };
-        self.gridScroll = [[NSScrollView alloc] initWithFrame:scroll.frame];
+        // Keep the blank margins inside the collection view for rubber-band selection.
+        self.gridScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(160, 0, 554, 388)];
         self.gridScroll.documentView = self.grid;
         self.gridScroll.hasVerticalScroller = YES;
         self.gridScroll.drawsBackground = NO;
@@ -926,12 +927,13 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     BOOL grid = !self.gridScroll.hidden;
     NSUInteger picked = self.grid.selectionIndexPaths.count;
     NSRect frame = self.hint.frame;
-    frame.size.width = grid ? 196 : 380;
+    frame.size.width = grid ? 186 : 380;
     self.hint.frame = frame;
     self.hint.stringValue =
         !grid    ? @"Double-click to edit or drag files to another app."
         : picked ? [NSString stringWithFormat:@"%lu of %lu selected", picked, self.files.count]
                  : @"Select to drag or delete.";
+    [self.grid updateSelectionButton:self.gridButtons.firstObject];
     self.gridButtons.lastObject.enabled = picked > 0;
 }
 - (void)switchLayout:(NSSegmentedControl *)control {
@@ -940,7 +942,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     [self showGrid:grid];
 }
 - (void)selectPictures:(id)sender {
-    [self.grid selectAll:sender];
+    [self.grid toggleSelection:sender];
 }
 - (NSInteger)collectionView:(NSCollectionView *)view numberOfItemsInSection:(NSInteger)section {
     return self.files.count;
