@@ -14,7 +14,11 @@ Silicon is a local screenshot and recording utility. Both the tray app and the o
 
 **Upgrading from 1.0.0?** Quit Silicon once and run the [latest MSI](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.msi). For a portable copy, replace the four application files using the [latest ZIP](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.zip). Keep using the same installation type.
 
-Starting with 1.1.0, the public Windows x64 app checks GitHub for a stable release once a day while the tray is running. No login, scheduled task or separate updater installation is needed. Silicon downloads a signed description of the current release, verifies it with the built-in public key, then checks the SHA-256 digest of the matching package. The updater sends no screenshots, preferences or shortcuts. Windows may still display an unknown-publisher warning during manual installation.
+**Already using 1.1.0 through 1.1.2?** Choose **Settings → Updates → Check for updates** once to get the new startup check immediately, or wait for your existing daily check.
+
+Starting with 1.1.3, the public Windows x64 app checks GitHub in the background when the tray starts, including at Windows sign-in if you have configured Silicon to launch then. It checks again once a day while running. Opening Studio or taking a screenshot with an existing tray does not trigger another check.
+
+No login, scheduled task or separate updater installation is needed. Silicon downloads a signed description of the current release, verifies it with the built-in public key, then checks the SHA-256 digest of the matching package. The updater sends no screenshots, preferences or shortcuts. Windows may still display an unknown-publisher warning during manual installation.
 
 - Leave Silicon in the tray and close the workspace, pinned images, editors and settings when convenient. Automatic installation waits for Studio to close, captures to finish and at least ten seconds without keyboard or mouse input. The tray restarts on its own.
 - Under **Settings → Updates**, choose **Check for updates** to install an available update when Silicon is free. To opt out of background checks, clear **Keep Silicon up to date automatically** and save. Manual checks still work.

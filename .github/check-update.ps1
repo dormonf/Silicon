@@ -155,3 +155,24 @@ Set-Content -LiteralPath "$portable\keep.txt" -Value 'unrelated'
 Test-SiliconUpgrade $portable $false
 if ((Get-Content -LiteralPath "$portable\keep.txt") -ne 'unrelated') { throw 'Portable upgrade touched unrelated file' }
 Write-Host 'PASS manual ZIP upgrade preserves unrelated files'
+
+# The upgraded tray is the production candidate. A startup check must honor
+# the same opt-out as the prior version, even with no future daily deadline.
+$current = Join-Path $portable 'Silicon.exe'
+$optOutHash = (Get-FileHash -LiteralPath $settings).Hash
+foreach ($path in $lastCheck,$status) {
+    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+}
+$optOut = Start-Process $current -ArgumentList '--tray' -PassThru -WindowStyle Hidden
+try {
+    Wait-ForUpgradeState { (Get-Content $ready -First 1 -ErrorAction SilentlyContinue) -eq "$($optOut.Id)" } 'opted-out startup'
+    Start-Sleep -Seconds 8
+    if ($optOut.HasExited -or (Test-Path $status) -or (Test-Path $lastCheck) -or
+        (Get-FileHash -LiteralPath $settings).Hash -ne $optOutHash) { throw 'Startup ignored automatic update opt-out' }
+    Write-Host "PASS Silicon $version skipped startup check with automatic updates off"
+} finally {
+    if (!$optOut.HasExited) {
+        $quit = Start-Process $current -ArgumentList '--quit' -PassThru -WindowStyle Hidden
+        if (!$quit.WaitForExit(10000) -or $quit.ExitCode -or !$optOut.WaitForExit(10000)) { throw 'Opted-out tray did not quit' }
+    }
+}

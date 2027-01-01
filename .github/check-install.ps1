@@ -169,6 +169,7 @@ foreach ($lib in $testLibraries) {
         Remove-Item -LiteralPath $copy
     }
 }
+& "$PSScriptRoot\check-startup.ps1" -Exe $app
 Invoke-SiliconMsi '/x'
 if ((Test-Path $app) -or (Test-Path $link) -or !(Test-Path $png.FullName) -or !(Test-Path "$dir\Settings.xml")) {
     throw 'Incomplete removal or lost user data'

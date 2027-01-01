@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       published:
-        description: Test live unattended upgrades from 1.1.0 and 1.1.1
+        description: Test live unattended upgrades from 1.1.0, 1.1.1 and 1.1.2
         type: boolean
         default: false
 permissions:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baseline: ['1.1.0', '1.1.1']
+        baseline: ['1.1.0', '1.1.1', '1.1.2']
         package: [msi, zip]
     steps:
       - uses: actions/checkout@v7

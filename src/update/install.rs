@@ -213,6 +213,7 @@ fn wait_for_tray(pid: u32) -> bool {
 fn restart(root: &Path, dir: &Path) -> Result<(), String> {
     let mut child = Command::new(root.join(TRAY))
         .arg("--tray")
+        .arg(super::AFTER_UPDATE)
         .current_dir(root)
         .spawn()
         .map_err(err)?;

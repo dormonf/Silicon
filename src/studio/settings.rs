@@ -673,7 +673,7 @@ impl Updates {
         ui.checkbox(&mut self.automatic, "Keep Silicon up to date automatically");
         note(
             ui,
-            "Silicon checks GitHub for stable releases and verifies each download.",
+            "Silicon checks GitHub at startup and daily while running. It verifies each download.",
         );
         ui.add_space(10.);
         heading(ui, "When updates install");

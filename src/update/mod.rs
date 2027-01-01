@@ -25,6 +25,7 @@ use windows_sys::Win32::{
 const LAST: &str = "last-update-check.txt";
 const DAY: u64 = 24 * 60 * 60;
 const RETRY: u64 = 60 * 60;
+const AFTER_UPDATE: &str = "--after-update";
 type ResultOfCheck = Result<Option<Staged>, String>;
 
 fn now() -> u64 {
@@ -83,14 +84,26 @@ pub struct Updates {
     cleaned: bool,
 }
 
+// A fresh tray checks on the first timer tick. Only the installer restarting
+// the tray (including after rollback) should carry over the retry deadline.
+fn startup_delay(dir: &Path, after_update: bool, current: u64) -> u64 {
+    if !after_update {
+        return 0;
+    }
+    fs::read_to_string(dir.join(LAST))
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .and_then(|due| due.checked_sub(current))
+        .filter(|&d| (1..=RETRY).contains(&d))
+        .unwrap_or(RETRY)
+}
+
 impl Updates {
     pub fn new(dir: &Path) -> Self {
-        let delay = fs::read_to_string(dir.join(LAST))
-            .ok()
-            .and_then(|s| s.parse::<u64>().ok())
-            .map(|due| due.saturating_sub(now()))
-            .filter(|&d| d <= DAY)
-            .unwrap_or(0);
+        let after_update = std::env::args_os()
+            .nth(2)
+            .is_some_and(|a| a == AFTER_UPDATE);
+        let delay = startup_delay(dir, after_update, now());
         Self {
             next: Instant::now() + Duration::from_secs(delay),
             worker: None,
@@ -189,5 +202,32 @@ impl Updates {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_starts_ignore_saved_deadlines_but_helper_restarts_back_off() {
+        let dir = std::env::temp_dir().join(format!("silicon-schedule-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let stamp = dir.join(LAST);
+        let current = 1_800_000_000;
+        assert_eq!(startup_delay(&dir, true, current), RETRY);
+        for (saved, expected) in [
+            ((current + DAY).to_string(), RETRY),
+            ((current + RETRY - 5).to_string(), RETRY - 5),
+            (current.to_string(), RETRY),
+            ((current - 1).to_string(), RETRY),
+            ("invalid".to_string(), RETRY),
+        ] {
+            fs::write(&stamp, saved).unwrap();
+            assert_eq!(startup_delay(&dir, false, current), 0);
+            assert_eq!(startup_delay(&dir, true, current), expected);
+        }
+        fs::remove_file(stamp).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 }

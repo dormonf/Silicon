@@ -31,9 +31,9 @@ Windows OCR needs the relevant language pack. None are bundled here.
 
 04   Automatic updates
 
-Leave Silicon in the tray. Once a day it checks GitHub for a signed
-stable update. Automatic installation waits until Silicon's windows
-are closed and your PC is idle. Your settings and captures stay put.
+Silicon checks for signed updates when the tray starts and once a day
+while running. Installation waits until Silicon's windows are closed
+and your PC is idle. Your settings and captures stay put.
 Use Settings > Updates to see the status or change this preference.
 
 05   Remove
