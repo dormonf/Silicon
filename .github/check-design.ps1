@@ -83,6 +83,23 @@ using System;
 using System.Runtime.InteropServices;
 public static class DesignWindow {
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+    private delegate bool Visitor(IntPtr h, IntPtr arg);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor visit, IntPtr arg);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowTextW(IntPtr h, System.Text.StringBuilder text, int size);
+    public static IntPtr Client(uint pid, string title) {
+        IntPtr target = IntPtr.Zero;
+        EnumWindows((h, unused) => {
+            GetWindowThreadProcessId(h,out uint id);
+            if (pid != id || !IsWindowVisible(h)) return true;
+            var text = new System.Text.StringBuilder(256);
+            GetWindowTextW(h, text, text.Capacity);
+            if (text.ToString() != title || !GetClientRect(h,out Rect r) || r.Right < 500 || r.Bottom < 300) return true;
+            target=h;
+            return false;
+        },IntPtr.Zero);
+        return target;
+    }
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect r);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
     [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int height, bool repaint);
@@ -124,6 +141,15 @@ function Resize-Studio([int]$width,[int]$height) {
     throw "Unexpected client size $($client.Right) x $($client.Bottom)"
 }
 function Save-Client([string]$name) {
+    for ($tryIndex=0;$tryIndex -lt 12;$tryIndex++) {
+        try {return Get-StudioPixels $name}
+        catch {
+            if ($_.Exception.Message -notlike 'Empty * render' -or $tryIndex -eq 11) {throw}
+            Start-Sleep -Milliseconds 350
+        }
+    }
+}
+function Get-StudioPixels([string]$name) {
     Assert-Studio
     $b = [DesignWindow+Rect]::new()
     if (![DesignWindow]::GetClientRect($window,[ref]$b)) {throw 'Missing client'}
@@ -209,19 +235,29 @@ foreach ($variation in 'Before','After') {
         $start.Environment['APPDATA'] = "$homeDir\Roaming"
         $start.ArgumentList.Add("--$mode")
         if ($mode -eq 'editor') { $start.ArgumentList.Add("$images\Display settings.png") }
+        $start.CreateNoWindow = $true
         $studio = [Diagnostics.Process]::Start($start)
+        $window = [IntPtr]::Zero
+        $caption = @{workspace='Silicon';settings='Silicon   /   Settings';editor='Silicon   /   Editor'}[$mode]
         try {
+            # A GL helper window may be the first visible HWND in the process.
+            # Do not use MainWindowHandle until the real client is visible.
             for ($n=0;$n -lt 100 -and !$studio.HasExited;$n++) {
                 $studio.Refresh()
-                $window = $studio.MainWindowHandle
+                $window = [DesignWindow]::Client($studio.Id,$caption)
                 if ($window -ne [IntPtr]::Zero) {break}
                 Start-Sleep -Milliseconds 150
             }
+            if ($window -eq [IntPtr]::Zero) { throw "No visible Studio client for $caption. Process exited=$($studio.HasExited)" }
             Assert-Studio
             $profile = [xml](Get-Content -LiteralPath $settings -Raw)
             if ($profile.Preferences.Folder -ne $images) {throw 'Unexpected capture library'}
             [void][DesignWindow]::SetForegroundWindow($window)
             Start-Sleep -Milliseconds 2500
+            $initial = [DesignWindow+Rect]::new()
+            [void][DesignWindow]::GetClientRect($window,[ref]$initial)
+            Write-Host "$variation $mode initial $($initial.Right) x $($initial.Bottom)"
+            $null = Save-Client ''
             switch ($mode) {
                 workspace {
                     Resize-Studio 670 480
@@ -239,9 +275,11 @@ foreach ($variation in 'Before','After') {
                 }
                 editor {
                     Resize-Studio 1050 700
-                    Test-Undo
-                    Resize-Studio 820 540
-                    Save-Client 'Compact'
+                    try { Test-Undo }
+                    finally {
+                        Resize-Studio 820 540
+                        Save-Client 'Compact'
+                    }
                 }
             }
         } catch {
@@ -249,7 +287,11 @@ foreach ($variation in 'Before','After') {
             Write-Warning $failures[-1]
         } finally {
             if (!$studio.HasExited) {
-                [void]$studio.CloseMainWindow()
+                if ($window -ne [IntPtr]::Zero) {
+                    [uint32]$pidCheck = 0
+                    [void][DesignWindow]::GetWindowThreadProcessId($window,[ref]$pidCheck)
+                    if ($pidCheck -eq $studio.Id) { [void][DesignWindow]::PostMessageW($window,0x10,[IntPtr]::Zero,[IntPtr]::Zero) }
+                }
                 if (!$studio.WaitForExit(5500)) {
                     # Only our own disposable Studio child may hold an unsaved test mark.
                     $studio.Kill()

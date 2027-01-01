@@ -721,8 +721,8 @@ mod tests {
                 display: screen,
                 selected: Rect::new(u(172), u(89), u(530), u(315)),
                 point: POINT {
-                    x: u(615),
-                    y: u(220),
+                    x: u(603),
+                    y: u(255),
                 },
                 dpi,
                 zoom: 9,
