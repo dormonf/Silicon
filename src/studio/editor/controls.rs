@@ -1,4 +1,5 @@
 use super::*;
+use crate::studio::{brand, orange, semibold};
 use egui::{
     vec2, Align, Align2, Button, FontId, Key, Layout, Rect, RichText, Sense, Shape, Stroke,
     StrokeKind, Ui,
@@ -24,95 +25,72 @@ const KEYS: &[(Tool, Key, &str)] = &[
     (Tool::Crop, Key::K, "K"),
 ];
 pub(super) fn primary(label: &str) -> Button<'_> {
-    Button::new(RichText::new(label).color(INK).strong())
-        .fill(ORANGE)
-        .stroke(Stroke::NONE)
-        .min_size(vec2(0., 31.))
-        .corner_radius(4)
-}
-fn command(label: &str) -> Button<'_> {
-    Button::new(RichText::new(label).color(WHITE).size(13.).strong())
-        .fill(Color32::from_rgb(42, 47, 55))
-        .stroke(Stroke::new(1., Color32::from_rgb(65, 73, 83)))
-        .min_size(vec2(0., 31.))
-        .corner_radius(4)
-}
-fn group(ui: &mut Ui, name: &str) {
-    ui.add_space(7.);
-    ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(15., 10.), Sense::hover());
-        for x in [0., 5., 10.] {
-            ui.painter().line_segment(
-                [r.min + vec2(x, 10.), r.min + vec2(x + 4., 0.)],
-                Stroke::new(2.1, ORANGE),
-            );
-        }
-        ui.label(RichText::new(name).strong().size(10.8).color(INK));
-    });
-    ui.add_space(3.);
-}
-fn logo(ui: &mut Ui) {
-    let (r, _) = ui.allocate_exact_size(vec2(180., 56.), Sense::hover());
-    let p = ui.painter();
-    let shape = |c: Color32, pts: &[(f32, f32)]| {
-        p.add(Shape::convex_polygon(
-            pts.iter().map(|&(x, y)| r.min + vec2(x, y)).collect(),
-            c,
-            Stroke::NONE,
-        ));
-    };
-    shape(WHITE, &[(0., 0.), (172., 0.), (149., 56.), (0., 56.)]);
-    shape(ORANGE, &[(175., 0.), (183., 0.), (160., 56.), (152., 56.)]);
-    shape(
-        INK,
-        &[
-            (14., 17.),
-            (19., 12.),
-            (42., 12.),
-            (47., 17.),
-            (47., 39.),
-            (42., 44.),
-            (19., 44.),
-            (14., 39.),
-        ],
-    );
-    for (a, b, c) in [
-        ((20., 29.), (23., 19.), (30., 19.)),
-        ((41., 27.), (38., 37.), (31., 37.)),
-    ] {
-        p.add(Shape::line(
-            [a, b, c].iter().map(|&(x, y)| r.min + vec2(x, y)).collect(),
-            Stroke::new(3., WHITE),
-        ));
-    }
-    shape(ORANGE, &[(32., 18.), (38., 18.), (29., 38.), (23., 38.)]);
-    p.text(
-        r.min + vec2(55., 28.),
-        Align2::LEFT_CENTER,
-        "SILICON",
-        FontId::proportional(20.),
-        INK,
-    );
+    orange(label).min_size(vec2(0., 32.)).corner_radius(5)
 }
 
-fn tile(ui: &mut Ui, tool: Tool, key: &str, active: bool) -> bool {
-    let (r, resp) = ui.allocate_exact_size(vec2(70., 46.), Sense::click());
+fn command(label: &str) -> Button<'_> {
+    Button::new(RichText::new(label).font(semibold(14.)).color(WHITE))
+        .min_size(vec2(0., 32.))
+        .corner_radius(5)
+}
+
+fn group(ui: &mut Ui, name: &str) {
+    ui.add_space(5.);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.), Sense::hover());
     let p = ui.painter();
-    if active || resp.hovered() {
-        p.rect_filled(
-            r,
-            4,
-            if active {
-                Color32::from_rgb(255, 238, 225)
-            } else {
-                PAPER
-            },
+    let text = p.text(
+        r.left_center() + vec2(3., 0.),
+        Align2::LEFT_CENTER,
+        name,
+        semibold(14.),
+        INK,
+    );
+    if text.right() + 12. < r.right() {
+        p.hline(
+            text.right() + 10. ..=r.right(),
+            r.center().y,
+            Stroke::new(1., RULE),
         );
     }
-    if active {
-        p.rect_stroke(r, 4, Stroke::new(1.2, ORANGE), StrokeKind::Inside);
+}
+
+fn tile(ui: &mut Ui, tool: Tool, key: &str, active: bool, width: f32) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(width, 46.), Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            active,
+            tool.name(),
+        )
+    });
+    let p = ui.painter();
+    let hover = ui.ctx().animate_bool(resp.id.with("hover"), resp.hovered());
+    if resp.is_pointer_button_down_on() {
+        p.rect_filled(r, 5, Color32::from_rgb(255, 220, 193));
+    } else if active {
+        p.rect_filled(r, 5, Color32::from_rgb(255, 239, 225));
+    } else if hover > 0. {
+        p.rect_filled(r, 5, Color32::from_black_alpha((15. * hover) as u8));
     }
-    let center = r.center_top() + vec2(0., 15.);
+    if active || resp.has_focus() {
+        p.rect_stroke(
+            r,
+            5,
+            Stroke::new(1.5, if resp.has_focus() { INK } else { ORANGE }),
+            StrokeKind::Inside,
+        );
+    }
+    if key.len() == 1 {
+        p.text(
+            r.right_top() + vec2(-6., 4.),
+            Align2::RIGHT_TOP,
+            key,
+            FontId::monospace(11.),
+            MUTED,
+        );
+    }
+    let center = r.center_top() + vec2(0., 14.);
     let at = |x: f32, y: f32| center + vec2(x, y);
     let s = Stroke::new(1.7, INK);
     let line = |points: &[(f32, f32)]| {
@@ -251,11 +229,79 @@ fn tile(ui: &mut Ui, tool: Tool, key: &str, active: bool) -> bool {
         r.center_bottom() - vec2(0., 4.),
         Align2::CENTER_BOTTOM,
         tool.name(),
-        FontId::proportional(11.5),
+        if active {
+            semibold(13.)
+        } else {
+            FontId::proportional(13.)
+        },
         INK,
     );
+    let tip = match tool {
+        Tool::Image => "Insert an image from a file…".into(),
+        Tool::Redact => format!("Cover private details with a solid block  ·  {key}"),
+        Tool::Blur | Tool::Pixelate => format!(
+            "{}  ·  {key}  ·  Use Redact for sensitive text",
+            tool.name()
+        ),
+        Tool::Select => format!("Move or resize a layer  ·  {key}"),
+        Tool::Step => format!("Add a numbered step  ·  {key}"),
+        _ => format!("{}  ·  {key}", tool.name()),
+    };
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(format!("{}   {}", tool.name(), key))
+        .on_hover_text(tip)
+        .clicked()
+}
+
+// Keep duplicate and delete directly reachable even at the 800-point minimum.
+fn layer_command(ui: &mut Ui, enabled: bool, compact: bool, label: &str, tip: &str) -> bool {
+    let button = if compact {
+        Button::new("").min_size(vec2(30., 28.))
+    } else {
+        Button::new(label)
+    };
+    let response = ui.add_enabled(enabled, button);
+    if compact {
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+        let p = ui.painter();
+        let center = response.rect.center();
+        let line = Stroke::new(
+            1.5,
+            if enabled {
+                INK
+            } else {
+                Color32::from_gray(148)
+            },
+        );
+        if label == "Duplicate" {
+            p.rect_stroke(
+                Rect::from_center_size(center + vec2(2., 2.), vec2(10., 11.)),
+                2,
+                line,
+                StrokeKind::Middle,
+            );
+            p.add(Shape::line(
+                vec![
+                    center + vec2(-6., 4.),
+                    center + vec2(-6., -7.),
+                    center + vec2(4., -7.),
+                ],
+                line,
+            ));
+        } else {
+            p.rect_stroke(
+                Rect::from_center_size(center + vec2(0., 2.), vec2(10., 11.)),
+                1,
+                line,
+                StrokeKind::Middle,
+            );
+            p.line_segment([center + vec2(-7., -4.), center + vec2(7., -4.)], line);
+            p.line_segment([center + vec2(-2., -7.), center + vec2(2., -7.)], line);
+        }
+    }
+    response
+        .on_hover_text(tip)
+        .on_disabled_hover_text(format!("{label} · Select a layer first"))
         .clicked()
 }
 
@@ -354,25 +400,29 @@ impl Editor {
     }
     fn header(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.x = 6.;
+        ui.spacing_mut().button_padding.x = 11.;
+        let widgets = &mut ui.visuals_mut().widgets;
+        let high_contrast = widgets.inactive.bg_stroke.color == INK;
+        widgets.inactive.bg_stroke = Stroke::new(
+            1.,
+            if high_contrast {
+                WHITE
+            } else {
+                Color32::from_rgb(71, 78, 89)
+            },
+        );
+        widgets.inactive.weak_bg_fill = Color32::from_rgb(49, 55, 64);
+        widgets.hovered.weak_bg_fill = Color32::from_rgb(66, 74, 86);
+        widgets.active.weak_bg_fill = Color32::from_rgb(41, 46, 55);
+        widgets.hovered.bg_stroke = Stroke::new(1., Color32::from_gray(141));
+        widgets.active.bg_stroke = Stroke::new(1.5, ORANGE);
         ui.horizontal_centered(|ui| {
-            logo(ui);
-            if ui.available_width() > 735. {
-                let title = self.path.file_name().unwrap_or_default().to_string_lossy();
-                let short: String = title
-                    .chars()
-                    .take(((ui.available_width() - 550.) / 8.) as usize)
-                    .collect();
-                ui.label(
-                    RichText::new(format!("{}{}", if self.dirty() { "• " } else { "" }, short))
-                        .size(12.)
-                        .color(Color32::from_gray(209)),
-                )
-                .on_hover_text(title);
-            }
+            ui.add_space(10.);
+            brand(ui);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(10.);
                 if ui
-                    .add(primary("  Save + copy  "))
+                    .add(primary("Save + copy").min_size(vec2(113., 32.)))
                     .on_hover_text("Save, copy and close  ·  Ctrl+Enter")
                     .clicked()
                 {
@@ -405,53 +455,75 @@ impl Editor {
                 ui.add_space(4.);
                 if ui
                     .add_enabled(!self.redo.is_empty(), command("Redo"))
+                    .on_hover_text("Redo  ·  Ctrl+Y")
+                    .on_disabled_hover_text("Nothing to redo")
                     .clicked()
                 {
                     self.undo(true)
                 }
                 if ui
                     .add_enabled(!self.undo.is_empty(), command("Undo"))
+                    .on_hover_text("Undo  ·  Ctrl+Z")
+                    .on_disabled_hover_text("Nothing to undo")
                     .clicked()
                 {
                     self.undo(false)
                 }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if self.dirty() {
+                        let (r, response) = ui.allocate_exact_size(vec2(9., 10.), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 3.5, ORANGE);
+                        response.on_hover_text("Unsaved changes");
+                    }
+                    let title = self.path.file_name().unwrap_or_default().to_string_lossy();
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&*title)
+                                .size(14.)
+                                .color(Color32::from_gray(220)),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(self.path.to_string_lossy());
+                });
             });
         });
     }
     fn tool_rail(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing = vec2(4., 3.);
+        let width = ui.available_width();
+        let tile_width = ((width - 4.) / 2.).floor();
         for (name, group_tools) in [
-            ("ANNOTATE", &KEYS[0..12]),
-            ("PRIVACY", &KEYS[12..16]),
-            ("IMAGE", &KEYS[16..]),
+            ("Annotate", &KEYS[0..12]),
+            ("Privacy", &KEYS[12..16]),
+            ("Image", &KEYS[16..]),
         ] {
             group(ui, name);
             for pair in group_tools.chunks(2) {
                 ui.horizontal(|ui| {
                     for &(t, _, k) in pair {
-                        if tile(ui, t, k, self.tool == t) {
+                        if tile(ui, t, k, self.tool == t, tile_width) {
                             self.set_tool(t);
                         }
                     }
-                    if pair.len() == 1 && tile(ui, Tool::Image, "Ctrl+V", false) {
+                    if pair.len() == 1 && tile(ui, Tool::Image, "", false, tile_width) {
                         let op = self.pick_image(false);
                         self.report(op)
                     }
                 });
             }
-            if name == "PRIVACY" {
+            if name == "Privacy" {
                 let scan = Button::new(
                     RichText::new(if self.scan.is_none() {
                         "Find private data"
                     } else {
                         "Scanning…"
                     })
-                    .size(12.)
-                    .strong()
+                    .font(semibold(13.))
                     .color(INK),
                 )
                 .fill(Color32::from_rgb(255, 237, 223))
-                .min_size(vec2(144., 28.));
+                .min_size(vec2(width, 30.));
                 if ui
                     .add_enabled(self.scan.is_none(), scan)
                     .on_hover_text("Find editable redactions  ·  Ctrl+Shift+R")
@@ -469,7 +541,7 @@ impl Editor {
             "Replace image…",
             "Read text (OCR)",
         ] {
-            if ui.add_sized([144., 27.], Button::new(label)).clicked() {
+            if ui.add_sized([width, 30.], Button::new(label)).clicked() {
                 match label {
                     "Resize…" => {
                         let [w, h] = self.doc.state.output;
@@ -493,35 +565,54 @@ impl Editor {
         }
         ui.add_space(10.);
     }
-    fn properties(&mut self, ui: &mut Ui) {
+    fn properties(&mut self, ui: &mut Ui, compact: bool) {
+        ui.spacing_mut().item_spacing.x = if compact { 3. } else { 5. };
         ui.horizontal_wrapped(|ui| {
             let prev = (self.ink, self.weight, self.size);
-            for c in [
-                [225, 48, 58],
-                [255, 100, 13],
-                [255, 216, 45],
-                [27, 157, 99],
-                [32, 104, 222],
-                [133, 75, 210],
-                [24, 27, 32],
-                [255, 255, 255],
+            for (name, c) in [
+                ("Red", [225, 48, 58]),
+                ("Orange", [255, 100, 13]),
+                ("Yellow", [255, 216, 45]),
+                ("Green", [27, 157, 99]),
+                ("Blue", [32, 104, 222]),
+                ("Purple", [133, 75, 210]),
+                ("Charcoal", [24, 27, 32]),
+                ("White", [255, 255, 255]),
             ] {
-                let (r, res) = ui.allocate_exact_size(Vec2::splat(21.), Sense::click());
+                let (r, res) = ui.allocate_exact_size(
+                    Vec2::splat(if compact { 20. } else { 23. }),
+                    Sense::click(),
+                );
+                res.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Button,
+                        ui.is_enabled(),
+                        self.ink == c,
+                        name,
+                    )
+                });
                 let paint = ui.painter();
                 paint.circle(
                     r.center(),
                     8.2,
                     Color32::from_rgb(c[0], c[1], c[2]),
-                    Stroke::new(0.8, RULE),
+                    Stroke::new(1., Color32::from_black_alpha(50)),
                 );
                 if self.ink == c {
-                    paint.circle_stroke(r.center(), 10.5, Stroke::new(1.5, INK));
+                    paint.circle_stroke(r.center(), 10.5, Stroke::new(1.7, INK));
+                } else if res.hovered() || res.has_focus() {
+                    paint.circle_stroke(r.center(), 10.5, Stroke::new(1.2, MUTED));
                 }
-                if res.clicked() {
+                if res
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(name)
+                    .clicked()
+                {
                     self.ink = c;
                 }
             }
-            ui.color_edit_button_srgb(&mut self.ink);
+            ui.color_edit_button_srgb(&mut self.ink)
+                .on_hover_text("Custom color");
             ui.separator();
             ui.label("Stroke");
             ui.add(
@@ -545,35 +636,53 @@ impl Editor {
                 }
             }
             ui.separator();
-            if ui
-                .add_enabled(self.selected.is_some(), Button::new("Duplicate"))
-                .clicked()
-            {
-                self.duplicate()
-            }
-            if ui
-                .add_enabled(self.selected.is_some(), Button::new("Delete"))
-                .clicked()
-            {
-                self.remove()
-            }
-            if ui.selectable_label(self.sidebar, "Layers").clicked() {
-                self.sidebar = !self.sidebar
-            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let open = if compact {
+                    &mut self.compact_layers
+                } else {
+                    &mut self.sidebar
+                };
+                if ui
+                    .selectable_label(*open, "Layers")
+                    .on_hover_text("Show or hide layers")
+                    .clicked()
+                {
+                    *open = !*open;
+                }
+                ui.separator();
+                let enabled = self.selected.is_some();
+                if layer_command(ui, enabled, compact, "Delete", "Delete layer  ·  Del") {
+                    self.remove();
+                }
+                if layer_command(
+                    ui,
+                    enabled,
+                    compact,
+                    "Duplicate",
+                    "Duplicate layer  ·  Ctrl+D",
+                ) {
+                    self.duplicate();
+                }
+            });
         });
     }
     fn layers(&mut self, ui: &mut Ui) {
-        group(ui, "LAYERS");
+        let count = self.doc.state.layers.len();
+        group(ui, &format!("Layers   {count}"));
         let current = self.selected;
         ui.horizontal(|ui| {
+            ui.spacing_mut().button_padding.x = 8.;
+            ui.spacing_mut().item_spacing.x = 4.;
             if ui
-                .add_enabled(current.is_some(), Button::new("Up"))
+                .add_enabled(current.is_some_and(|i| i + 1 < count), Button::new("Up"))
+                .on_hover_text("Move forward one layer")
                 .clicked()
             {
                 self.reorder(true)
             }
             if ui
-                .add_enabled(current.is_some(), Button::new("Down"))
+                .add_enabled(current.is_some_and(|i| i > 0), Button::new("Down"))
+                .on_hover_text("Move back one layer")
                 .clicked()
             {
                 self.reorder(false)
@@ -583,6 +692,7 @@ impl Editor {
                     current.is_some_and(|i| self.doc.state.layers[i].tool.text()),
                     Button::new("Text…"),
                 )
+                .on_hover_text("Edit text  ·  F2")
                 .clicked()
             {
                 self.edit_label()
@@ -610,17 +720,14 @@ impl Editor {
                         m.tool.name().to_owned()
                     };
                     let selected = self.selected == Some(i);
-                    let button = Button::new(RichText::new(label).size(12.).color(INK))
-                        .fill(if selected {
-                            Color32::from_rgb(255, 230, 213)
-                        } else {
-                            PAPER
-                        })
-                        .stroke(if selected {
-                            Stroke::new(1., ORANGE)
-                        } else {
-                            Stroke::NONE
-                        });
+                    let button = Button::new(RichText::new(label).size(13.).color(INK)).truncate();
+                    let button = if selected {
+                        button
+                            .fill(Color32::from_rgb(255, 235, 218))
+                            .stroke(Stroke::new(1., ORANGE))
+                    } else {
+                        button
+                    };
                     let response = ui
                         .push_id(i, |ui| ui.add_sized([ui.available_width(), 30.], button))
                         .inner;
@@ -633,8 +740,17 @@ impl Editor {
                         self.edit_label();
                     }
                 }
-                ui.separator();
-                ui.label(RichText::new("Original image").strong().size(12.));
+                if count > 0 {
+                    ui.separator();
+                } else {
+                    ui.label(
+                        RichText::new("Annotations appear here as you draw.")
+                            .size(13.)
+                            .color(MUTED),
+                    );
+                    ui.add_space(7.);
+                }
+                ui.label(RichText::new("Original image").font(semibold(14.)));
                 ui.label(
                     RichText::new(format!(
                         "{} × {} px",
@@ -642,14 +758,16 @@ impl Editor {
                         self.doc.base.height()
                     ))
                     .monospace()
-                    .size(11.)
+                    .size(12.)
                     .color(MUTED),
                 );
-                ui.add_space(9.);
+                ui.add_space(6.);
                 ui.label(
-                    RichText::new("The original stays in your local project. Share a flat export.")
-                        .size(11.5)
-                        .color(MUTED),
+                    RichText::new(
+                        "Export a flat copy to share. Your original stays in the project.",
+                    )
+                    .size(13.)
+                    .color(MUTED),
                 );
             });
     }
@@ -668,23 +786,35 @@ impl Editor {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let [w, h] = self.doc.state.output;
-                    ui.label(RichText::new("///").strong().color(ORANGE));
                     ui.label(
                         RichText::new(format!("{w} × {h} px"))
-                            .size(12.)
-                            .strong()
+                            .font(semibold(13.))
+                            .color(INK),
+                    );
+                    ui.separator();
+                    ui.label(
+                        RichText::new(self.tool.name())
+                            .font(semibold(13.))
                             .color(INK),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("1:1").clicked() {
+                        if ui
+                            .button("1:1")
+                            .on_hover_text("Actual pixels  ·  Ctrl+1")
+                            .clicked()
+                        {
                             self.scale = 1.;
                             self.fit = false;
                             self.pan = Vec2::ZERO
                         }
-                        if ui.button("Fit").clicked() {
+                        if ui
+                            .selectable_label(self.fit, "Fit")
+                            .on_hover_text("Fit to window  ·  Ctrl+0")
+                            .clicked()
+                        {
                             self.fit = true
                         }
-                        if ui.button("+").clicked() {
+                        if ui.button("+").on_hover_text("Zoom in  ·  Ctrl++").clicked() {
                             self.zoom(1.25)
                         }
                         ui.label(
@@ -692,11 +822,15 @@ impl Editor {
                                 .monospace()
                                 .size(12.),
                         );
-                        if ui.button("−").clicked() {
+                        if ui
+                            .button("−")
+                            .on_hover_text("Zoom out  ·  Ctrl+−")
+                            .clicked()
+                        {
                             self.zoom(0.8)
                         }
                         ui.add(
-                            egui::Label::new(RichText::new(&self.status).size(12.).color(
+                            egui::Label::new(RichText::new(&self.status).size(13.).color(
                                 if self.error {
                                     Color32::from_rgb(171, 46, 15)
                                 } else {
@@ -710,7 +844,7 @@ impl Editor {
                 });
             });
         egui::SidePanel::left("image-tools")
-            .exact_width(176.)
+            .exact_width(182.)
             .resizable(false)
             .frame(frame(9, 5))
             .show(ctx, |ui| {
@@ -718,13 +852,19 @@ impl Editor {
                     .id_salt("tools")
                     .show(ui, |ui| self.tool_rail(ui));
             });
+        let compact = ctx.available_rect().width() <= 710.;
         egui::TopBottomPanel::top("image-styles")
             .frame(frame(10, 8))
-            .show(ctx, |ui| self.properties(ui));
-        if self.sidebar && ctx.available_rect().width() > 680. {
+            .show(ctx, |ui| self.properties(ui, compact));
+        let layers_visible = if compact {
+            self.compact_layers
+        } else {
+            self.sidebar
+        };
+        if layers_visible {
             egui::SidePanel::right("image-layers")
-                .default_width(182.)
-                .min_width(153.)
+                .default_width(194.)
+                .min_width(182.)
                 .max_width(280.)
                 .frame(frame(10, 5))
                 .show(ctx, |ui| self.layers(ui));

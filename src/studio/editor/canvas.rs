@@ -292,7 +292,7 @@ impl Editor {
             }
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(PAPER))
+            .frame(egui::Frame::new().fill(Color32::from_rgb(232, 236, 241)))
             .show(ctx, |ui| {
                 let (resp, paint) = ui.allocate_painter(
                     ui.available_size().max(Vec2::splat(1.)),
@@ -372,16 +372,20 @@ impl Editor {
                         );
                     }
                 }
-                let gap = 20.;
-                for y in 0..(area.height() / gap) as i32 {
-                    for x in 0..(area.width() / gap) as i32 {
-                        let at = area.min + vec2(x as f32 * gap + 10., y as f32 * gap + 10.);
-                        if !rect.contains(at) {
-                            paint.circle_filled(at, 0.78, Color32::from_rgb(204, 209, 215));
-                        }
-                    }
-                }
-                paint.rect_filled(rect.expand(1.), 0, Color32::from_gray(194));
+                // Keep the frame outside the original pixels, including at 1:1.
+                let shadow = egui::epaint::Shadow {
+                    offset: [0, 3],
+                    blur: 14,
+                    spread: 0,
+                    color: Color32::from_black_alpha(32),
+                };
+                paint.add(shadow.as_shape(rect, 0));
+                paint.rect_stroke(
+                    rect,
+                    0,
+                    Stroke::new(1., Color32::from_black_alpha(32)),
+                    StrokeKind::Outside,
+                );
                 paint.rect_filled(rect, 0, WHITE);
                 if let Some(texture) = &self.texture {
                     paint.image(
@@ -418,11 +422,21 @@ impl Editor {
                 }
                 resp.context_menu(|ui| {
                     if self.selected.is_some() {
-                        if ui.button("Edit text").clicked() {
+                        if ui
+                            .add_enabled(
+                                self.selected
+                                    .is_some_and(|i| self.doc.state.layers[i].tool.text()),
+                                egui::Button::new("Edit text").shortcut_text("F2"),
+                            )
+                            .clicked()
+                        {
                             self.edit_label();
                             ui.close_menu();
                         }
-                        if ui.button("Duplicate").clicked() {
+                        if ui
+                            .add(egui::Button::new("Duplicate").shortcut_text("Ctrl+D"))
+                            .clicked()
+                        {
                             self.duplicate();
                             ui.close_menu();
                         }
@@ -434,11 +448,17 @@ impl Editor {
                             self.reorder(false);
                             ui.close_menu();
                         }
-                        if ui.button("Delete").clicked() {
+                        if ui
+                            .add(egui::Button::new("Delete").shortcut_text("Del"))
+                            .clicked()
+                        {
                             self.remove();
                             ui.close_menu();
                         }
-                    } else if ui.button("Fit image").clicked() {
+                    } else if ui
+                        .add(egui::Button::new("Fit image").shortcut_text("Ctrl+0"))
+                        .clicked()
+                    {
                         self.fit = true;
                         ui.close_menu();
                     }

@@ -1,12 +1,10 @@
 use super::controls::primary;
 use super::*;
+use crate::studio::semibold;
 use egui::{vec2, Align, Button, Key, Layout, RichText, TextEdit, Ui};
 
 fn heading(ui: &mut Ui, title: &str) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("///").size(16.).strong().color(ORANGE));
-        ui.label(RichText::new(title).size(18.).strong().color(INK));
-    });
+    ui.label(RichText::new(title).font(semibold(20.)).color(INK));
     ui.add_space(8.);
 }
 fn actions(ui: &mut Ui, label: &str, enabled: bool) -> (bool, bool) {
@@ -15,7 +13,7 @@ fn actions(ui: &mut Ui, label: &str, enabled: bool) -> (bool, bool) {
     ui.add_space(10.);
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         apply = ui.add_enabled(enabled, primary(label)).clicked();
-        cancel = ui.button("Cancel").clicked();
+        cancel = ui.add_sized([76., 32.], Button::new("Cancel")).clicked();
     });
     (apply, cancel)
 }
@@ -45,8 +43,14 @@ impl Editor {
         let modal = egui::Modal::new(egui::Id::new("silicon-editor-dialog")).frame(
             egui::Frame::new()
                 .fill(WHITE)
-                .inner_margin(20)
-                .corner_radius(6),
+                .inner_margin(22)
+                .corner_radius(8)
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 6],
+                    blur: 24,
+                    spread: 0,
+                    color: Color32::from_black_alpha(40),
+                }),
         );
         let body = |ui: &mut Ui| {
             ui.set_width(if matches!(&dialog, Dialog::Frame { .. }) {

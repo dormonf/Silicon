@@ -62,13 +62,19 @@ jobs:
       - name: Verify clean install, first launch, capture and removal
         timeout-minutes: 4
         run: ./.github/check-install.ps1
+      - name: Compare Studio against the stable Windows release
+        if: startsWith(github.ref, 'refs/heads/design/')
+        timeout-minutes: 5
+        run: ./.github/check-design.ps1
       - name: Check out the released 1.1.0 updater for the isolated test
+        if: ${{ !startsWith(github.ref, 'refs/heads/design/') }}
         uses: actions/checkout@v7
         with:
           ref: 98de08a506d0fe569e225b7a80cff3f38282bee7
           path: build/update-fixture
           persist-credentials: false
       - name: Verify automatic MSI and portable upgrades on an isolated feed
+        if: ${{ !startsWith(github.ref, 'refs/heads/design/') }}
         timeout-minutes: 8
         run: ./.github/check-update.ps1
       - name: Review synthetic app layouts
@@ -80,6 +86,7 @@ jobs:
           retention-days: 1
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/heads/design/') }}
         with:
           name: silicon-windows-x64
           path: |

@@ -178,8 +178,7 @@ impl Settings {
                         ui.label(
                             RichText::new("Settings")
                                 .color(Color32::WHITE)
-                                .size(19.)
-                                .strong(),
+                                .font(semibold(18.)),
                         );
                     });
                 });
@@ -188,7 +187,7 @@ impl Settings {
             .frame(
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(14, 5))
-                    .fill(PAPER),
+                    .fill(Color32::WHITE),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -208,11 +207,20 @@ impl Settings {
                         .min(136.);
                     for (page, title) in pages {
                         let selected = page == self.page;
-                        let label =
-                            RichText::new(title)
-                                .strong()
-                                .color(if selected { INK } else { MUTED });
-                        let tab = ui.add_sized([width, 32.], egui::Button::new(label).frame(false));
+                        let label = RichText::new(title).font(semibold(14.)).color(if selected {
+                            INK
+                        } else {
+                            MUTED
+                        });
+                        let tab = ui.add_sized([width, 34.], egui::Button::new(label).frame(false));
+                        if tab.has_focus() {
+                            ui.painter().rect_stroke(
+                                tab.rect,
+                                5.,
+                                egui::Stroke::new(1.5, INK),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
                         if selected {
                             let r = tab.rect;
                             ui.painter().line_segment(
@@ -302,7 +310,7 @@ impl Settings {
 
     fn capture(&mut self, ui: &mut egui::Ui) {
         let p = &mut self.profile;
-        ui.spacing_mut().item_spacing.x = 18.;
+        ui.spacing_mut().item_spacing.x = 28.;
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
             ui.spacing_mut().item_spacing.x = 7.;
@@ -353,10 +361,10 @@ impl Settings {
             ui.add(egui::TextEdit::singleline(&mut p.pattern).desired_width(f32::INFINITY));
             match preview(p) {
                 Ok(name) => {
-                    egui::Frame::new().fill(PAPER).inner_margin(9).show(ui, |ui| {
+                    egui::Frame::new().fill(PAPER).corner_radius(5).inner_margin(10).show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
-                        ui.label(RichText::new("PREVIEW").small().strong().color(MUTED));
-                        ui.label(RichText::new(name).strong().color(INK));
+                        ui.label(RichText::new("Example file name").font(semibold(12.)).color(MUTED));
+                        ui.label(RichText::new(name).monospace().size(13.).color(INK));
                     });
                 }
                 Err(e) => { ui.colored_label(ALERT, e); }
@@ -701,7 +709,7 @@ fn heading(ui: &mut egui::Ui, text: &str) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::new(3., 16.), egui::Sense::hover());
         ui.painter().rect_filled(r, 0., ORANGE);
-        ui.label(RichText::new(text).size(17.).strong().color(INK));
+        ui.label(RichText::new(text).font(semibold(17.)).color(INK));
     });
 }
 

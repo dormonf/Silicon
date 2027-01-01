@@ -21,6 +21,7 @@ use windows_sys::Win32::{
 };
 mod recognition;
 use recognition::{barcode, ocr, ocr_boxes};
+mod controls;
 mod editor;
 mod import;
 mod media;
@@ -188,6 +189,27 @@ fn texture(ctx: &egui::Context, name: &str, im: &RgbaImage) -> egui::TextureHand
     )
 }
 fn skin(ctx: &egui::Context) {
+    use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    let mut contrast = HIGHCONTRASTW {
+        cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    let mut motion = 1i32;
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            contrast.cbSize,
+            (&mut contrast as *mut HIGHCONTRASTW).cast(),
+            0,
+        );
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            (&mut motion as *mut i32).cast(),
+            0,
+        );
+    }
+    let strong_edges = contrast.dwFlags & HCF_HIGHCONTRASTON != 0;
     // Apply both styles so late system-theme events cannot reset the toolbar.
     ctx.set_theme(egui::Theme::Light);
     ctx.all_styles_mut(|s| {
@@ -198,6 +220,28 @@ fn skin(ctx: &egui::Context) {
         s.visuals.widgets.noninteractive.fg_stroke.color = INK;
         s.visuals.widgets.inactive.fg_stroke.color = INK;
         s.visuals.widgets.inactive.weak_bg_fill = PAPER;
+        let border = egui::Stroke::new(1., if strong_edges { INK } else { controls::LINE });
+        s.visuals.widgets.noninteractive.bg_stroke = border;
+        s.visuals.widgets.inactive.bg_stroke = border;
+        s.visuals.widgets.hovered.bg_stroke =
+            egui::Stroke::new(1., if strong_edges { INK } else { MUTED });
+        s.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.5, INK);
+        s.visuals.widgets.hovered.fg_stroke.color = INK;
+        s.visuals.widgets.active.fg_stroke.color = INK;
+        s.visuals.widgets.open.fg_stroke.color = INK;
+        s.visuals.window_stroke = border;
+        s.visuals.window_corner_radius = 8.into();
+        s.visuals.menu_corner_radius = 7.into();
+        let widgets = &mut s.visuals.widgets;
+        for w in [
+            &mut widgets.active,
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.open,
+        ] {
+            w.corner_radius = 5.into();
+            w.expansion = 0.;
+        }
         s.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(255, 235, 218);
         s.visuals.widgets.active.weak_bg_fill = Color32::from_rgb(255, 214, 188);
         s.visuals.selection.bg_fill = Color32::from_rgb(255, 196, 150);
@@ -205,13 +249,17 @@ fn skin(ctx: &egui::Context) {
         s.spacing.interact_size.y = 28.;
         s.spacing.button_padding = Vec2::new(9., 5.);
         s.spacing.item_spacing = Vec2::new(7., 6.);
-        s.animation_time = 0.10;
+        s.animation_time = if motion == 0 || strong_edges {
+            0.
+        } else {
+            0.095
+        };
         s.text_styles
-            .insert(egui::TextStyle::Heading, egui::FontId::proportional(22.));
+            .insert(egui::TextStyle::Heading, semibold(22.));
         s.text_styles
             .insert(egui::TextStyle::Body, egui::FontId::proportional(14.));
         s.text_styles
-            .insert(egui::TextStyle::Button, egui::FontId::proportional(13.));
+            .insert(egui::TextStyle::Button, egui::FontId::proportional(14.));
     });
     // Use the installed UI font for the Windows glyph set and a CJK fallback
     // when present. Font files remain on the PC.
@@ -232,36 +280,58 @@ fn skin(ctx: &egui::Context) {
             }
         }
     }
+    // Keep the complete fallback chain for missing weights, localized names and symbols.
+    for (name, path) in [
+        ("Silicon Semibold", r"C:\Windows\Fonts\seguisb.ttf"),
+        ("Silicon Wordmark", r"C:\Windows\Fonts\segoeuiz.ttf"),
+    ] {
+        let mut faces = f.families[&egui::FontFamily::Proportional].clone();
+        if let Ok(bytes) = fs::read(path) {
+            f.font_data
+                .insert(name.into(), egui::FontData::from_owned(bytes).into());
+            faces.insert(0, name.into());
+        }
+        f.families
+            .insert(egui::FontFamily::Name(name.into()), faces);
+    }
     ctx.set_fonts(f)
 }
+fn semibold(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("Silicon Semibold".into()))
+}
 fn orange(text: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(text).strong().color(INK))
+    egui::Button::new(RichText::new(text).font(semibold(14.)).color(INK))
         .fill(ORANGE)
-        .stroke(egui::Stroke::NONE)
+        .min_size(Vec2::new(0., 32.))
+        .corner_radius(5)
 }
 fn brand(ui: &mut egui::Ui) {
-    let (r, _) = ui.allocate_exact_size(Vec2::new(148., 36.), egui::Sense::hover());
+    let (r, _) = ui.allocate_exact_size(Vec2::new(146., 36.), egui::Sense::hover());
     let p = ui.painter();
-    let a = r.min;
-    for (i, color) in [ORANGE, Color32::WHITE].iter().enumerate() {
-        let x = i as f32 * 9.;
-        let o = a + Vec2::new(x, 4.);
-        p.add(egui::Shape::convex_polygon(
-            vec![
-                o + Vec2::new(12., 0.),
-                o + Vec2::new(19., 0.),
-                o + Vec2::new(7., 28.),
-                o + Vec2::new(0., 28.),
-            ],
-            *color,
-            egui::Stroke::NONE,
-        ));
+    // The same crop corners and diagonal cut as Silicon.ico.
+    let a = r.left_center();
+    for sign in [-1., 1.] {
+        let c = a + Vec2::new(15. + sign * 12., sign * 12.);
+        let stroke = egui::Stroke::new(4., Color32::WHITE);
+        p.line_segment(
+            [c - Vec2::new(sign * 10., 0.), c + Vec2::new(sign * 2., 0.)],
+            stroke,
+        );
+        p.line_segment([c, c - Vec2::new(0., sign * 10.)], stroke);
     }
+    p.add(egui::Shape::convex_polygon(
+        [(17., -14.), (25., -14.), (12., 14.), (4., 14.)]
+            .into_iter()
+            .map(|(x, y)| a + Vec2::new(x, y))
+            .collect(),
+        ORANGE,
+        egui::Stroke::NONE,
+    ));
     p.text(
-        a + Vec2::new(36., 17.),
+        a + Vec2::new(40., -1.),
         egui::Align2::LEFT_CENTER,
         "SILICON",
-        egui::FontId::proportional(22.),
+        egui::FontId::new(24., egui::FontFamily::Name("Silicon Wordmark".into())),
         Color32::WHITE,
     );
 }

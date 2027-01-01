@@ -1,3 +1,4 @@
+use super::controls::{self as chrome, Icon};
 use super::*;
 use egui::{Align, Align2, FontId, Key, Layout, Sense, Stroke};
 use std::{
@@ -459,41 +460,33 @@ impl Library {
             .frame(
                 egui::Frame::new()
                     .fill(INK)
-                    .inner_margin(egui::Margin::symmetric(16, 11)),
+                    .inner_margin(egui::Margin::symmetric(18, 12)),
             )
             .show(ctx, |ui| {
                 ui.set_height(36.);
                 ui.horizontal_centered(|ui| {
                     brand(ui);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("⚙").size(19.).color(Color32::WHITE),
-                                )
-                                .fill(Color32::from_rgb(50, 56, 67))
-                                .min_size(Vec2::new(35., 33.)),
-                            )
+                        if chrome::toolbar(ui, Icon::Settings, "Settings", None)
                             .on_hover_text("Settings")
                             .clicked()
                         {
                             action = Some("settings")
                         }
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("●  Record").strong().color(Color32::WHITE),
-                                )
-                                .fill(Color32::from_rgb(50, 56, 67))
-                                .min_size(Vec2::new(89., 33.)),
-                            )
+                        if chrome::toolbar(ui, Icon::Record, "Record", None)
+                            .on_hover_text("Select an area to record")
                             .clicked()
                         {
                             action = Some("record")
                         }
-                        ui.menu_button(
-                            RichText::new("▾").size(18.).strong().color(ORANGE),
-                            |ui| {
+                        ui.scope(|ui| {
+                            ui.spacing_mut().interact_size = Vec2::splat(36.);
+                            let widgets = &mut ui.visuals_mut().widgets;
+                            widgets.inactive.weak_bg_fill = ORANGE;
+                            widgets.inactive.bg_stroke = Stroke::NONE;
+                            widgets.hovered.weak_bg_fill = Color32::from_rgb(255, 133, 54);
+                            ui.menu_button(RichText::new("▾").size(17.).color(INK), |ui| {
+                                ui.spacing_mut().interact_size.y = 28.;
                                 ui.set_min_width(238.);
                                 for i in [
                                     0usize, 3, 10, 11, 2, 12, 99, 5, 16, 17, 99, 8, 9, 13, 18, 99,
@@ -509,19 +502,14 @@ impl Library {
                                         ui.close_menu()
                                     }
                                 }
-                            },
-                        )
-                        .response
-                        .on_hover_text("More capture modes");
-                        if ui
-                            .add(
-                                orange("Capture")
-                                    .shortcut_text(
-                                        RichText::new(&self.key).monospace().size(12.).color(INK),
-                                    )
-                                    .min_size(Vec2::new(138., 34.)),
-                            )
-                            .on_hover_text("Select a region or click the highlighted page")
+                            })
+                            .response
+                            .on_hover_text("More capture modes");
+                        });
+                        ui.spacing_mut().item_spacing.x = 3.;
+                        let hint = (self.key.chars().count() <= 15).then_some(self.key.as_str());
+                        if chrome::toolbar(ui, Icon::Capture, "Capture", hint)
+                            .on_hover_text(format!("Select a region or window   {}", self.key))
                             .clicked()
                         {
                             action = Some("region")
@@ -538,11 +526,14 @@ impl Library {
             .frame(
                 egui::Frame::new()
                     .fill(Color32::WHITE)
-                    .inner_margin(egui::Margin::symmetric(16, 9)),
+                    .inner_margin(egui::Margin::symmetric(18, 10)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.menu_button(RichText::new("Library   ▾").strong(), |ui| {
+                    ui.spacing_mut().interact_size.y = 32.;
+                    let (folder, _) = ui.allocate_exact_size(Vec2::new(18., 24.), Sense::hover());
+                    chrome::icon(ui.painter(), folder.center(), Icon::Folder, INK);
+                    ui.menu_button(RichText::new("Library   ▾").font(semibold(14.)), |ui| {
                         for r in &self.roots {
                             ui.horizontal(|ui| {
                                 let current = Path::new(r) == self.root;
@@ -570,11 +561,11 @@ impl Library {
                             self.handle("folder");
                             ui.close_menu()
                         }
-                        if ui.button("Import files…      Ctrl+O").clicked() {
+                        if chrome::action(ui, "Import files…", "Ctrl+O") {
                             self.handle("open");
                             ui.close_menu()
                         }
-                        if ui.button("Paste                  Ctrl+V").clicked() {
+                        if chrome::action(ui, "Paste", "Ctrl+V") {
                             self.handle("paste");
                             ui.close_menu()
                         }
@@ -582,11 +573,9 @@ impl Library {
                     .response
                     .on_hover_text(self.root.to_string_lossy());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.menu_button("Sort  ▾", |ui| {
-                            for (i, s) in ["Newest first", "Oldest first", "Name", "Largest first"]
-                                .iter()
-                                .enumerate()
-                            {
+                        let orders = ["Newest first", "Oldest first", "Name", "Largest first"];
+                        ui.menu_button(format!("{}  ▾", orders[self.order]), |ui| {
+                            for (i, s) in orders.iter().enumerate() {
                                 if ui.selectable_value(&mut self.order, i, *s).changed() {
                                     self.page = 0;
                                     self.refresh();
@@ -596,7 +585,7 @@ impl Library {
                         });
                         let kinds = ["All types", "Images", "Videos", "Favorites"];
                         egui::ComboBox::from_id_salt("kind")
-                            .width(95.)
+                            .width(100.)
                             .selected_text(kinds[self.kind])
                             .show_ui(ui, |ui| {
                                 for (i, s) in kinds.iter().enumerate() {
@@ -607,12 +596,32 @@ impl Library {
                                 }
                             });
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            let response = ui.add(
-                                egui::TextEdit::singleline(&mut self.query)
-                                    .hint_text("Find captures")
-                                    .desired_width(ui.available_width().min(320.))
-                                    .margin(egui::Margin::symmetric(8, 5)),
-                            );
+                            let response = egui::Frame::new()
+                                .fill(Color32::WHITE)
+                                .stroke(Stroke::new(1., chrome::LINE))
+                                .corner_radius(5)
+                                .inner_margin(egui::Margin::symmetric(9, 1))
+                                .show(ui, |ui| {
+                                    let (glass, _) =
+                                        ui.allocate_exact_size(Vec2::new(18., 28.), Sense::hover());
+                                    chrome::icon(ui.painter(), glass.center(), Icon::Search, MUTED);
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.query)
+                                            .frame(false)
+                                            .hint_text("Find captures")
+                                            .desired_width(ui.available_width().min(410.))
+                                            .margin(egui::Margin::symmetric(1, 5)),
+                                    )
+                                });
+                            if response.inner.has_focus() {
+                                ui.painter().rect_stroke(
+                                    response.response.rect,
+                                    5.,
+                                    Stroke::new(1.5, INK),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            let response = response.inner.on_hover_text("Find captures   Ctrl+F");
                             if response.changed() {
                                 self.page = 0;
                                 self.selected.clear()
@@ -642,7 +651,7 @@ impl Library {
         let mut open = None;
         let mut event = None;
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(PAPER).inner_margin(12))
+            .frame(egui::Frame::new().fill(PAPER).inner_margin(14))
             .show(ctx, |ui| {
                 if ids.is_empty() {
                     ui.vertical_centered(|ui| {
@@ -680,8 +689,7 @@ impl Library {
                             } else {
                                 "No matching captures"
                             })
-                            .size(22.)
-                            .strong()
+                            .font(semibold(22.))
                             .color(INK),
                         );
                         if empty {
@@ -719,10 +727,11 @@ impl Library {
                     .id_salt("gallery")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let width = (ui.available_width() - 10.).max(300.);
-                        let cols = ((width + 8.) / 146.).floor().max(2.) as usize;
-                        let w = (width + 8.) / cols as f32 - 8.;
-                        let h = w * 0.55 + 31.;
+                        let width = (ui.available_width() - 6.).max(300.);
+                        let cols = ((width + 10.) / 149.).floor().max(2.) as usize;
+                        let w = (width + 10.) / cols as f32 - 10.;
+                        let h = w * 0.55 + 36.;
+                        ui.spacing_mut().item_spacing.y = 10.;
                         let page = ids
                             .iter()
                             .skip(self.page * PAGE)
@@ -731,7 +740,7 @@ impl Library {
                             .collect::<Vec<_>>();
                         for row in page.chunks(cols) {
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.;
+                                ui.spacing_mut().item_spacing.x = 10.;
                                 for &id in row {
                                     let item = &self.cards[id];
                                     let path = item.path.clone();
@@ -744,10 +753,29 @@ impl Library {
                                         continue;
                                     }
                                     let p = ui.painter();
-                                    p.rect_filled(r, 5., Color32::WHITE);
+                                    let hot = response.has_focus() || response.hovered();
+                                    let hover = ctx.animate_bool_with_time(
+                                        response.id.with("hover"),
+                                        hot,
+                                        ui.style().animation_time,
+                                    );
+                                    p.rect_filled(
+                                        r.translate(Vec2::new(0., 1.5)),
+                                        7.,
+                                        Color32::from_black_alpha(12),
+                                    );
+                                    p.rect_filled(
+                                        r,
+                                        7.,
+                                        if is_selected {
+                                            Color32::from_rgb(255, 245, 237)
+                                        } else {
+                                            Color32::WHITE
+                                        },
+                                    );
                                     let photo = egui::Rect::from_min_max(
                                         r.min + Vec2::splat(4.),
-                                        r.max - Vec2::new(4., 29.),
+                                        r.max - Vec2::new(4., 32.),
                                     );
                                     p.rect_filled(photo, 2., Color32::from_rgb(228, 232, 238));
                                     if let Some(t) = self.thumbs.get(&path) {
@@ -777,25 +805,27 @@ impl Library {
                                     }
                                     let stroke = if is_selected {
                                         Stroke::new(2., ORANGE)
-                                    } else if response.hovered() {
-                                        Stroke::new(1.5, MUTED)
+                                    } else if response.has_focus() {
+                                        Stroke::new(2., INK)
                                     } else {
-                                        Stroke::new(1., Color32::from_rgb(211, 218, 228))
+                                        Stroke::new(
+                                            1. + 0.5 * hover,
+                                            chrome::LINE.lerp_to_gamma(MUTED, hover),
+                                        )
                                     };
-                                    p.rect_stroke(r, 5., stroke, egui::StrokeKind::Inside);
+                                    p.rect_stroke(r, 7., stroke, egui::StrokeKind::Inside);
                                     if is_selected {
-                                        p.rect_filled(
-                                            egui::Rect::from_min_size(r.min, Vec2::splat(22.)),
-                                            3.,
-                                            ORANGE,
-                                        );
-                                        p.text(
-                                            r.min + Vec2::splat(11.),
-                                            Align2::CENTER_CENTER,
-                                            "✓",
-                                            FontId::proportional(15.),
-                                            INK,
-                                        );
+                                        let c = r.min + Vec2::splat(16.);
+                                        p.circle_filled(c, 10., ORANGE);
+                                        p.circle_stroke(c, 10., Stroke::new(1., Color32::WHITE));
+                                        p.add(egui::Shape::line(
+                                            vec![
+                                                c + Vec2::new(-4., 0.),
+                                                c + Vec2::new(-1., 3.),
+                                                c + Vec2::new(4., -3.),
+                                            ],
+                                            Stroke::new(2., INK),
+                                        ));
                                     }
                                     if self.stars.contains(&path) {
                                         p.text(
@@ -810,22 +840,22 @@ impl Library {
                                         path.file_stem().unwrap_or_default().to_string_lossy();
                                     let mut name = egui::text::LayoutJob::simple_singleline(
                                         base.into_owned(),
-                                        FontId::proportional(13.),
+                                        semibold(13.),
                                         INK,
                                     );
                                     name.wrap =
                                         egui::text::TextWrapping::truncate_at_width(w - 52.);
                                     let label = p.layout_job(name);
                                     p.galley(
-                                        r.left_bottom() + Vec2::new(8., -15. - label.size().y / 2.),
+                                        r.left_bottom() + Vec2::new(9., -16. - label.size().y / 2.),
                                         label,
                                         INK,
                                     );
                                     p.text(
-                                        r.right_bottom() - Vec2::new(7., 15.),
+                                        r.right_bottom() - Vec2::new(9., 16.),
                                         Align2::RIGHT_CENTER,
                                         ext(&path).to_uppercase(),
-                                        FontId::proportional(11.),
+                                        semibold(11.5),
                                         MUTED,
                                     );
                                     if response.double_clicked() {
@@ -906,7 +936,11 @@ impl Library {
     fn footer(&mut self, ctx: &egui::Context, total: usize) {
         let mut what = None;
         egui::TopBottomPanel::bottom("actions")
-            .frame(egui::Frame::new().fill(Color32::WHITE).inner_margin(12))
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::WHITE)
+                    .inner_margin(egui::Margin::symmetric(16, 10)),
+            )
             .show(ctx, |ui| {
                 if !self.status.is_empty() {
                     ui.horizontal(|ui| {
@@ -945,40 +979,48 @@ impl Library {
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().interact_size.y = 36.;
                         ui.menu_button("•••", |ui| {
-                            for (id, label) in [
-                                ("pin", "Pin on top               Space"),
-                                ("star", "Toggle favorite              F"),
-                                ("ocr", "Recognize text"),
-                                ("barcode", "Read QR or barcode"),
-                                ("guide", "Create guide or GIF…"),
-                                ("files", "Copy files       Ctrl+Shift+C"),
-                                ("path", "Copy path"),
-                                ("rename", "Rename                         F2"),
-                                ("print", "Print…"),
-                                ("delete", "Move to Recycle Bin…"),
+                            ui.spacing_mut().interact_size.y = 28.;
+                            ui.set_min_width(218.);
+                            for (id, label, key) in [
+                                ("pin", "Pin on top", "Space"),
+                                ("star", "Toggle favorite", "F"),
+                                ("ocr", "Recognize text", ""),
+                                ("barcode", "Read QR or barcode", ""),
+                                ("guide", "Create guide or GIF…", ""),
+                                ("files", "Copy files", "Ctrl+Shift+C"),
+                                ("path", "Copy path", ""),
+                                ("rename", "Rename", "F2"),
+                                ("print", "Print…", ""),
+                                ("delete", "Move to Recycle Bin…", "Del"),
                             ] {
-                                if ui.button(label).clicked() {
+                                if matches!(id, "ocr" | "files" | "delete") {
+                                    ui.separator();
+                                }
+                                if chrome::action(ui, label, key) {
                                     what = Some(id);
                                     ui.close_menu()
                                 }
                             }
-                        });
+                        })
+                        .response
+                        .on_hover_text("More actions");
                         ui.add_enabled_ui(!self.selected.is_empty(), |ui| {
-                            if ui.button("↗   Share").clicked() {
+                            if chrome::toolbar(ui, Icon::Share, "Share", None)
+                                .on_hover_text("Share selected files")
+                                .clicked()
+                            {
                                 what = Some("share")
                             }
-                            if ui.button("▣   Copy").clicked() {
+                            if chrome::toolbar(ui, Icon::Copy, "Copy", None)
+                                .on_hover_text("Copy   Ctrl+C")
+                                .clicked()
+                            {
                                 what = Some("copy")
                             }
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("✎    Edit").color(Color32::WHITE).strong(),
-                                    )
-                                    .fill(INK)
-                                    .min_size(Vec2::new(74., 30.)),
-                                )
+                            if chrome::toolbar(ui, Icon::Edit, "Edit", None)
+                                .on_hover_text("Edit   Enter")
                                 .clicked()
                             {
                                 what = Some("editor")

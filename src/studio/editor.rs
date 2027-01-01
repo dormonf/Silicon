@@ -18,9 +18,8 @@ use std::{
 
 const INK: Color32 = Color32::from_rgb(24, 27, 32);
 const ORANGE: Color32 = Color32::from_rgb(255, 100, 13);
-const PAPER: Color32 = Color32::from_rgb(242, 244, 246);
 const RULE: Color32 = Color32::from_rgb(218, 222, 227);
-const MUTED: Color32 = Color32::from_rgb(97, 105, 116);
+const MUTED: Color32 = Color32::from_rgb(80, 91, 105);
 const WHITE: Color32 = Color32::WHITE;
 type ResultOf<T> = Result<T, String>;
 
@@ -123,6 +122,7 @@ pub struct Editor {
     fit: bool,
     pan: Vec2,
     sidebar: bool,
+    compact_layers: bool,
     dialog: Option<Dialog>,
     scan: Option<Scan>,
     status: String,
@@ -168,6 +168,7 @@ impl Editor {
             fit: true,
             pan: Vec2::ZERO,
             sidebar: true,
+            compact_layers: false,
             dialog: None,
             scan: None,
             status,
