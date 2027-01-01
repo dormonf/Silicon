@@ -79,6 +79,61 @@ unsafe extern "C" fn silicon_render(
         receive(data.as_ptr(), data.len())
     }
 }
+
+// Core Graphics supplies premultiplied RGBA for formats the image crate cannot decode upright.
+fn straighten(mut pixels: Vec<u8>) -> Vec<u8> {
+    for p in pixels.chunks_exact_mut(4) {
+        let a = u32::from(p[3]);
+        if a > 0 && a < 255 {
+            for c in &mut p[..3] {
+                *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    pixels
+}
+
+/// `pixels` must hold `width * height * 4` bytes and `items` must hold `count` shapes.
+#[no_mangle]
+unsafe extern "C" fn silicon_render_pixels(
+    pixels: *const u8,
+    width: u32,
+    height: u32,
+    items: *const Shape,
+    count: usize,
+    receive: extern "C" fn(*const u8, usize),
+) {
+    if count > 4096 || pixels.is_null() || !document::valid_size(width, height) {
+        return;
+    }
+    let size = width as usize * height as usize * 4;
+    let pixels = straighten(std::slice::from_raw_parts(pixels, size).to_vec());
+    let Some(image) = image::RgbaImage::from_raw(width, height, pixels) else {
+        return;
+    };
+    let shapes = if count == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(items, count)
+    };
+    if let Ok(data) = annotate(Document::new(image), shapes) {
+        receive(data.as_ptr(), data.len())
+    }
+}
+#[test]
+fn premultiplied_pixels_become_straight_alpha() {
+    let pixels = vec![10, 20, 30, 255, 64, 32, 0, 128, 0, 0, 0, 0];
+    assert_eq!(
+        straighten(pixels),
+        [10, 20, 30, 255, 128, 64, 0, 128, 0, 0, 0, 0]
+    );
+}
+#[test]
+fn photos_export_without_annotations() {
+    let image = image::RgbaImage::from_pixel(30, 20, image::Rgba([9, 99, 199, 255]));
+    let bytes = annotate(Document::new(image.clone()), &[]).unwrap();
+    assert_eq!(image::load_from_memory(&bytes).unwrap().into_rgba8(), image);
+}
 #[test]
 fn shapes_survive_png_export() {
     let doc = Document::new(image::RgbaImage::new(100, 80));

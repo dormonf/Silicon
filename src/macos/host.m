@@ -639,6 +639,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         self.table = nil;
         self.files = nil;
         self.library = nil;
+        [thumbnailCache() removeAllObjects];
         [self watchLibrary];
     }
 }
@@ -690,8 +691,8 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
                    row:(NSInteger)row {
     NSURL *url = self.files[row];
     NSView *cell = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 478, 92)];
-    NSImageView *image = [[NSImageView alloc] initWithFrame:NSMakeRect(6, 5, 126, 82)];
-    image.image = thumbnail(url);
+    ThumbnailView *image = [[ThumbnailView alloc] initWithFrame:NSMakeRect(6, 5, 126, 82)];
+    showThumbnail(image, url);
     [cell addSubview:image];
     caption(cell, url.lastPathComponent, NSMakeRect(150, 47, 310, 22), 14, YES);
     NSDate *date = nil;

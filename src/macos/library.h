@@ -6,16 +6,70 @@ static NSImage *thumbnail(NSURL *url) {
         return nil;
     NSDictionary *options = @{
         (id)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
+        (id)kCGImageSourceCreateThumbnailWithTransform : @YES,
+        (id)kCGImageSourceShouldCacheImmediately : @YES,
         (id)kCGImageSourceThumbnailMaxPixelSize : @320
     };
-    CGImageRef image =
-        CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)options);
+    CGImageRef image = CGImageSourceCreateThumbnailAtIndex(
+        src, CGImageSourceGetPrimaryImageIndex(src), (__bridge CFDictionaryRef)options);
     CFRelease(src);
     if (!image)
         return nil;
     NSImage *result = [[NSImage alloc] initWithCGImage:image size:NSZeroSize];
     CGImageRelease(image);
     return result;
+}
+
+// Photos can take tens of milliseconds to decode. Keep that off the main thread.
+@interface ThumbnailView : NSImageView
+@property(copy) NSString *key;
+@end
+@implementation ThumbnailView
+@end
+static NSCache<NSString *, NSImage *> *thumbnailCache(void) {
+    static NSCache *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      cache = [NSCache new];
+      cache.totalCostLimit = 12 << 20;
+    });
+    return cache;
+}
+static inline void showThumbnail(ThumbnailView *view, NSURL *url) {
+    static NSOperationQueue *queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      queue = [NSOperationQueue new];
+      // Parallel decoders keep extra buffers and leave the menu app above its memory target.
+      queue.maxConcurrentOperationCount = 1;
+      queue.qualityOfService = NSQualityOfServiceUserInitiated;
+    });
+    NSDate *date = nil;
+    [url getResourceValue:&date forKey:NSURLContentModificationDateKey error:nil];
+    NSString *key =
+        [NSString stringWithFormat:@"%f %@", date.timeIntervalSinceReferenceDate, url.path];
+    view.key = key;
+    view.image = [thumbnailCache() objectForKey:key];
+    if (view.image)
+        return;
+    __weak ThumbnailView *weak = view;
+    [queue addOperationWithBlock:^{
+      // Skip rows that were scrolled away or reused while waiting.
+      if (![weak.key isEqual:key])
+          return;
+      NSImage *image = thumbnail(url);
+      if (!image)
+          return;
+      NSUInteger cost = image.size.width * image.size.height * 4;
+      [thumbnailCache() setObject:image forKey:key cost:cost];
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if ([weak.key isEqual:key])
+            weak.image = image;
+      });
+    }];
+}
+static BOOL supportedImage(NSURL *url) {
+    return [@[ @"png", @"jpg", @"jpeg", @"heic" ] containsObject:url.pathExtension.lowercaseString];
 }
 static NSArray<NSURL *> *libraryFiles(NSURL *folder, NSError **error) {
     NSArray *contents = [NSFileManager.defaultManager
@@ -27,7 +81,7 @@ static NSArray<NSURL *> *libraryFiles(NSURL *folder, NSError **error) {
                              error:error];
     NSMutableArray *files = [NSMutableArray array];
     for (NSURL *url in contents) {
-        if (![url.pathExtension.lowercaseString isEqual:@"png"])
+        if (!supportedImage(url))
             continue;
         NSNumber *file = nil, *link = nil;
         [url getResourceValue:&file forKey:NSURLIsRegularFileKey error:nil];

@@ -1,0 +1,38 @@
+name: macOS performance
+# No path filter: a required check that never starts would block the pull request.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: macos-performance-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  performance:
+    name: macOS performance
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check out the base branch for comparison
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+          persist-credentials: false
+      - name: Build
+        run: ./build-macos.sh
+      - name: Build the baseline
+        if: github.event_name == 'pull_request'
+        run: |
+          CARGO_TARGET_DIR="$RUNNER_TEMP/baseline" ./baseline/build-macos.sh
+          echo "BASELINE_APP=$RUNNER_TEMP/baseline/release/Silicon.app" >> "$GITHUB_ENV"
+      - name: Check performance budgets
+        run: ./check-performance.sh

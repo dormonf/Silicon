@@ -55,6 +55,15 @@ int main(void) {
                                      encoding:NSUTF8StringEncoding
                                         error:nil] &&
                !readCapture(file, &m));
+        // Imported photos can never join automatic cleanup.
+        for (NSString *name in @[ @"photo.jpg", @"photo.jpeg", @"photo.HEIC" ]) {
+            NSURL *photo = [root URLByAppendingPathComponent:name];
+            assert([@"photo" writeToURL:photo
+                             atomically:NO
+                               encoding:NSUTF8StringEncoding
+                                  error:nil]);
+            assert(!markCapture(photo) && !readCapture(photo, &m));
+        }
         TestMenu *fixture = [TestMenu new];
         fixture.folder = root.path;
         fixture.store = [NSMutableDictionary dictionary];

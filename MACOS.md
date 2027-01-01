@@ -8,13 +8,13 @@ Use the camera icon in the menu bar. The default shortcuts use Option and Comman
 
 On first capture, allow screen recording for Silicon and relaunch if prompted. The system picker handles interactive selection and Escape. Successful captures go to the clipboard and to **Pictures/Silicon** by default. Change the location with **Settings → Choose Folder…**.
 
-Click the menu bar camera to see up to three recent PNGs from your folder, newest first. Drag directly to a website or app that accepts files. Double-click to edit that image in Studio. Click a capture action to hide the panel before selection. To include the panel, use the keyboard shortcut while it’s open.
+Click the menu bar camera to see up to three recent images from your folder, newest first. Drag directly to a website or app that accepts files. Double-click to edit that image in Studio. Click a capture action to hide the panel before selection. To include the panel, use the keyboard shortcut while it’s open.
 
 **History** and **Settings** share a window. Switch pages from the left sidebar. Browse older images in History, drag to share or double-click a row to open Studio. Select a tool, drag on the image, then use **Copy** or **Save Copy**. Drag the saved copy's thumbnail into a file drop target to share the annotations. Dragging the original shares the original file.
 
 ## Existing screenshot folders
 
-Choose an existing folder in the welcome guide or **Settings → Choose Folder…**. History and Studio read visible, regular PNG files directly from that folder, newest modification first. Reinstalling the app does not require an import or a Silicon database. Keep the image folder and select it again if needed. Subfolders, symlinks, hidden files and other formats such as JPEG and HEIC are skipped. Files from other apps have no Silicon cleanup marker and stay outside automatic cleanup.
+Choose an existing folder in the welcome guide or **Settings → Choose Folder…**. Recents, History and Studio read visible, regular PNG, JPEG (.jpg, .jpeg) and HEIC files directly from that folder, newest modification first. Reinstalling the app does not require an import or a Silicon database. Keep the image folder and select it again if needed. Subfolders, symlinks, hidden files and other formats are skipped. Dragging a photo shares the original file. **Copy** and **Save Copy** in Studio produce an upright sRGB PNG and leave the original unchanged. Photo metadata such as location is not carried into that PNG. Files from other apps have no Silicon cleanup marker and stay outside automatic cleanup.
 
 ## Development checks
 
@@ -23,8 +23,9 @@ Choose an existing folder in the welcome guide or **Settings → Choose Folder�
 - Run `xcrun clang -fobjc-arc -Wall -Werror src/macos/folder_test.m -framework Cocoa -framework Carbon -framework CoreGraphics -framework ImageIO -o /tmp/silicon-folder-test && /tmp/silicon-folder-test` to check folder selection with isolated preferences.
 
 - Run `cargo test --locked -j 2 -- --test-threads=1 --nocapture` with FFmpeg and FFprobe available.
-- Run `target/release/Silicon.app/Contents/MacOS/SiliconStudio --self-test` in a macOS desktop session to exercise Studio with an offscreen disposable image.
+- Run `target/release/Silicon.app/Contents/MacOS/SiliconStudio --self-test` in a macOS desktop session to exercise Studio with offscreen disposable PNG, JPEG and HEIC images, including rotated, wide color, mislabeled and damaged files.
 - Run `target/release/Silicon.app/Contents/MacOS/Silicon --idle-check` for a 130-second idle session with shortcut registration disabled.
+- Run `./check-performance.sh` after `./build-macos.sh` to check the release build against the performance budgets. It takes about two minutes. Set `BASELINE_APP` to another Silicon.app to measure it alongside. The **macOS performance** workflow runs the same script on every pull request to main and compares with the base branch. Hosted runners are virtual machines, so record a run on real hardware before each release. Shortcut-to-overlay latency is not covered because the system picker does not report its first frame.
 - Test screen recording permission, cancellation, keyboard conflicts, mixed-scale displays, copy and drag to Finder and a local browser file input interactively. Confirm saved edits transfer and the original remains intact.
 
 The menu uses AppKit and Carbon hotkeys. Rust invokes the system screencapture tool and renders the saved shapes through Silicon's existing Studio code. The system picker does not expose first-frame timestamps or Silicon's smart region snapping.
