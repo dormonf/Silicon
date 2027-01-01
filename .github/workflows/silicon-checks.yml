@@ -206,6 +206,7 @@ jobs:
         if: ${{ !cancelled() && steps.discord.outcome == 'success' && steps.discord.outputs.form_ready != 'true' }}
         run: |
           if ('${{ steps.discord.outputs.form_ready }}' -ne 'false') { throw 'Missing Discord startup result' }
+          if ('${{ inputs.apps }}' -eq 'discord') { throw 'Targeted desktop check requires a live Discord sign-in form' }
           '### Discord desktop' >> $env:GITHUB_STEP_SUMMARY
           'Startup selection verified. **Desktop form skipped** because the client remained on the updater. Signed-in channels were not tested.' >> $env:GITHUB_STEP_SUMMARY
       - name: Windows regression checks

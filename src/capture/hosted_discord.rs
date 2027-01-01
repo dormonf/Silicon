@@ -244,6 +244,8 @@ unsafe fn dialog_diagnostics(api: &IUIAutomation, root: HWND) -> Vec<&'static st
     let content = content.to_lowercase();
     [
         "javascript",
+        "inconsistentinstallerstate",
+        "currently running",
         "uncaught exception",
         "fatal",
         "error",
@@ -620,14 +622,15 @@ fn exercise(web: bool, startup_only: bool) {
                         "--force-renderer-accessibility",
                         "https://discord.com/login",
                     ]);
-            } else if let Some(update) = env::var_os("SILICON_DISCORD_LAUNCHER") {
-                // Use the same installed Squirrel launcher as the Windows shortcut.
-                let path = PathBuf::from(update);
-                app = Command::new(&path);
-                app.current_dir(path.parent().unwrap())
-                    .args(["--processStart", "Discord.exe"]);
             } else {
                 app.current_dir(exe.parent().unwrap());
+                // The silent installer exits without Squirrel's normal
+                // first launch. Complete it once on the clean runner only.
+                if startup_only && env::var("SILICON_DISCORD_FIRST_RUN").as_deref() == Ok("1") {
+                    app.arg("--squirrel-firstrun");
+                    println!("Discord post-install first launch");
+                }
+                app.arg("--force-renderer-accessibility");
             }
             let child = app
                 .stdin(Stdio::null())
