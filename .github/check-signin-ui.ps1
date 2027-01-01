@@ -26,6 +26,8 @@ public static class SignInWindow {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowTextW(IntPtr h, System.Text.StringBuilder text, int size);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out Rect r);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref Point p);
@@ -69,18 +71,21 @@ function Invoke-ClientClick([int]$x,[int]$y) {
     $pt.Y = $y
     if (![SignInWindow]::ClientToScreen($window,[ref]$pt) -or [SignInWindow]::WindowFromPoint($pt) -ne $window -or
         ![SignInWindow]::SetCursorPos($pt.X,$pt.Y)) {throw 'Settings control is not visible'}
-    $point = [IntPtr](($y -shl 16) + $x)
-    foreach ($msg in 0x200,0x201,0x202) {
-        $pressed = [int]($msg -eq 0x201)
-        if (![SignInWindow]::PostMessageW($window,$msg,[IntPtr]$pressed,$point)) {throw 'Settings click failed'}
-        Start-Sleep -Milliseconds 120
+    Start-Sleep -Milliseconds 220
+    if ([SignInWindow]::GetForegroundWindow() -ne $window -or [SignInWindow]::WindowFromPoint($pt) -ne $window) {
+        throw 'Settings lost focus during the hosted test'
     }
+    [SignInWindow]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    try { Start-Sleep -Milliseconds 120 }
+    finally { [SignInWindow]::mouse_event(4,0,0,0,[UIntPtr]::Zero) }
+    Start-Sleep -Milliseconds 220
     [void][SignInWindow]::SetCursorPos(2,2)
     Start-Sleep -Milliseconds 450
 }
 
-# Read only our client in memory. No desktop capture or profile image is exported.
+# Only the disposable runner's generated Settings client is eligible for review.
 function Get-Controls([bool]$workspace) {
+    $phase = 'Settings client'
     for ($attempt=0;$attempt -lt 14;$attempt++) {
         Assert-Client
         Start-Sleep -Milliseconds 240
@@ -93,6 +98,9 @@ function Get-Controls([bool]$workspace) {
             try { $drawn = [SignInWindow]::PrintWindow($window,$dc,3) }
             finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
             if (!$drawn) {continue}
+            if ($workspace -and $attempt -in 0,13) {
+                $bmp.Save("$pwd\build\ui-review\SignIn-$before-$save-$attempt.png",[Drawing.Imaging.ImageFormat]::Png)
+            }
             $scale = $r.Right / 740.0
             # Locate the active tab's orange underline and derive the second tab's center.
             $tabX = [int]($r.Right / 4)
@@ -101,7 +109,11 @@ function Get-Controls([bool]$workspace) {
             for ($y=[int](65*$scale);$y -lt 113*$scale;$y++) {
                 if (($bmp.GetPixel($selectedX,$y).ToArgb() -band 0xffffff) -eq 0xff640d) { $line=$y; break }
             }
-            if (!$line) {continue}
+            $phase = 'selected tab'
+            if (!$line) {
+                if ($workspace -and $attempt -eq 5) { Invoke-ClientClick $tabX ([int](74*$scale)) }
+                continue
+            }
             if (!$workspace) {return @{X=$tabX;Y=$line-15*$scale}}
             # The second orange heading marks Window behavior. Locate the first
             # two checkbox squares below it and count the dark pixels in each tick.
@@ -109,6 +121,7 @@ function Get-Controls([bool]$workspace) {
             for ($y=$line+1;$y -lt $r.Bottom-60*$scale;$y++) {
                 if (($bmp.GetPixel([int](23*$scale),$y).ToArgb() -band 0xffffff) -eq 0xff640d) { $heading=$y }
             }
+            $phase = 'heading'
             if (!$heading) {continue}
             $cx = [int](29*$scale)
             $rows = @()
@@ -122,6 +135,7 @@ function Get-Controls([bool]$workspace) {
                     $top=0
                 }
             }
+            $phase = "checkboxes below $heading, rows $rows"
             if ($rows.Count -ne 2) {continue}
             $ticks = foreach ($cy in $rows) {
                 $count=0
@@ -137,11 +151,12 @@ function Get-Controls([bool]$workspace) {
             for ($left=[int]($r.Right/2);$left -lt $r.Right;$left++) {
                 if (($bmp.GetPixel($left,$footer).ToArgb() -band 0xffffff) -eq 0xff640d) {break}
             }
+            $phase = 'Save button'
             if ($left -ge $r.Right) {continue}
             return @{X=$cx;Y=$rows[0];Enabled=$ticks[0];Minimized=$ticks[1];Footer=$footer;Save=$left+32*$scale;Cancel=$left-32*$scale}
         } finally { $bmp.Dispose() }
     }
-    throw "Could not identify Settings controls (Workspace=$workspace)"
+    throw "Could not identify Settings controls (Workspace=$workspace, $phase)"
 }
 
 function Test-Choice([bool]$before,[bool]$save) {
@@ -162,6 +177,7 @@ function Test-Choice([bool]$before,[bool]$save) {
         Assert-Client
         [void][SignInWindow]::SetForegroundWindow($window)
         [void][SignInWindow]::SetCursorPos(2,2)
+        Start-Sleep -Milliseconds 1000
         $tab = Get-Controls $false
         Invoke-ClientClick $tab.X $tab.Y
         $ui = Get-Controls $true
