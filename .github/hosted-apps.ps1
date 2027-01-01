@@ -59,14 +59,19 @@ switch ($App) {
         Get-SiliconDownload 'https://discord.com/api/downloads/distributions/app/installers/latest?platform=win&channel=stable&arch=x64' $file
         Confirm-SiliconSigner $file 'Discord Inc'
         $process = Start-Process $file -ArgumentList '-s' -PassThru -WindowStyle Hidden
+        # Squirrel writes the executable before unpacking the remaining
+        # resources. Do not race the installer to launch the Electron shell.
+        if (!$process.WaitForExit(90000)) {throw 'Discord installer timed out'}
+        Write-Host "Discord installer exit code $($process.ExitCode)"
         for ($i=0; $i -lt 90; $i++) {
             $binary = Get-ChildItem "$env:LOCALAPPDATA\Discord\app-*\Discord.exe" -ErrorAction SilentlyContinue |
                 Sort-Object LastWriteTime -Descending | Select-Object -First 1
-            if ($binary) { break }
+            if ($binary -and (Test-Path (Join-Path $binary.DirectoryName 'resources'))) { break }
             Start-Sleep -Seconds 1
         }
         if (!$binary) { throw "Discord not installed. Installer status $($process.ExitCode)" }
         Confirm-SiliconSigner $binary.FullName 'Discord Inc'
+        Write-Host "Discord processes after install $(@(Get-Process -Name Discord -ErrorAction SilentlyContinue).Count)"
         Set-SiliconApp SILICON_DISCORD_EXE $binary.FullName
     }
     'WebExcel' {

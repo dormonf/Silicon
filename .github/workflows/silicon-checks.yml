@@ -102,7 +102,7 @@ jobs:
           # Rust's test harness returns success even when a filter matches nothing.
           $cases = cargo test --locked --bin Silicon -- --ignored --list
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($case in @('capture::hosted_controls::native_panes_and_scroll_indicators', 'capture::hosted::real_app_snapping')) {
+          foreach ($case in @('capture::hosted_controls::native_panes_and_scroll_indicators', 'capture::hosted::real_app_snapping', 'capture::hosted_discord::signed_out_fields', 'capture::hosted_discord::signed_out_web')) {
             if ($cases -notcontains ("${case}: test")) { throw "Missing hosted case $case" }
           }
           foreach ($module in @('explorer','code','excel','discord','webexcel')) {
@@ -162,6 +162,13 @@ jobs:
         run: |
           & ./.github/hosted-apps.ps1 WebExcel
           cargo test --locked --bin Silicon capture::hosted_webexcel:: -- --ignored --test-threads=1 --nocapture
+      - name: Discord web signed-out form and Tab navigation
+        if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' && (inputs.apps == 'all' || inputs.apps == 'discord' || inputs.apps == 'online') }}
+        timeout-minutes: 3
+        env:
+          SILICON_HOSTED_UI: '1'
+        run: |
+          cargo test --locked --bin Silicon capture::hosted_discord::signed_out_web -- --exact --ignored --test-threads=1 --nocapture
       - name: Discord desktop signed-out form
         if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' && (inputs.apps == 'all' || inputs.apps == 'discord' || inputs.apps == 'online') }}
         timeout-minutes: 7
@@ -169,7 +176,15 @@ jobs:
           SILICON_HOSTED_UI: '1'
         run: |
           & ./.github/hosted-apps.ps1 Discord
-          cargo test --locked --bin Silicon capture::hosted_discord:: -- --ignored --test-threads=1 --nocapture
+          cargo test --locked --bin Silicon capture::hosted_discord::signed_out_fields -- --exact --ignored --test-threads=1 --nocapture
+          $result = $LASTEXITCODE
+          if ($result) {
+            Get-Process -Name Discord,Update -ErrorAction SilentlyContinue | Select-Object ProcessName,Id,MainWindowHandle,Responding
+            Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000;StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction SilentlyContinue |
+              Where-Object { $_.Properties[0].Value -eq 'Discord.exe' } |
+              ForEach-Object { Write-Host "Discord crash module $($_.Properties[3].Value) code $($_.Properties[6].Value)" }
+          }
+          exit $result
       - name: Windows regression checks
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: cargo test --locked -- --test-threads=1 --nocapture

@@ -89,6 +89,7 @@ fn verify(
     surface: &Surface,
     field: Rect,
     label: &str,
+    web: bool,
 ) -> bool {
     let point = POINT {
         x: field.x + field.w / 2,
@@ -121,6 +122,30 @@ fn verify(
     sleep(Duration::from_millis(550));
     hover.poll(view);
     let (area, role) = hover.select(targets, surface, view, false, false);
+    if web {
+        // In a real browser the viewport stays the default. Reach the
+        // individual fields through the same Tab cycle as the overlay.
+        if role != "PAGE" || !area.covers(field) || area.y <= outer.y + 28 {
+            println!("Discord web invalid viewport {role} {area:?}, field={field:?}");
+            return false;
+        }
+        for _ in 0..72 {
+            hover.cycle(false);
+            let (r, kind) = hover.select(targets, surface, view, false, false);
+            if r == area {
+                break;
+            }
+            if kind == "EDITOR" && r == field {
+                println!("PASS Discord web {label} viewport={area:?} Tab={kind} {r:?}");
+                return true;
+            }
+        }
+        println!(
+            "Discord web {label} missing from Tab, expected {field:?}, UIA={:?}",
+            hover.uia_hits()
+        );
+        return false;
+    }
     let matched = role == "EDITOR"
         && area.contains(point)
         && area.x.abs_diff(field.x) <= 2
@@ -144,6 +169,16 @@ impl Drop for Apartment {
 #[test]
 #[ignore = "requires an opted-in GitHub-hosted Windows desktop with signed-out Discord"]
 fn signed_out_fields() {
+    exercise(false);
+}
+
+#[test]
+#[ignore = "requires an opted-in GitHub-hosted Windows desktop with Edge"]
+fn signed_out_web() {
+    exercise(true);
+}
+
+fn exercise(web: bool) {
     for (key, value) in [
         ("GITHUB_ACTIONS", "true"),
         ("RUNNER_OS", "Windows"),
@@ -156,12 +191,22 @@ fn signed_out_fields() {
             "requires {key}={value}"
         );
     }
-    let exe =
-        PathBuf::from(env::var_os("SILICON_DISCORD_EXE").expect("missing SILICON_DISCORD_EXE"));
-    assert!(
-        exe.is_absolute() && discord(&exe),
-        "expected full path to Discord.exe"
-    );
+    let exe = if web {
+        ["ProgramFiles(x86)", "ProgramFiles"]
+            .into_iter()
+            .filter_map(env::var_os)
+            .map(|p| PathBuf::from(p).join("Microsoft/Edge/Application/msedge.exe"))
+            .find(|p| p.is_file())
+            .expect("Edge required")
+    } else {
+        let p =
+            PathBuf::from(env::var_os("SILICON_DISCORD_EXE").expect("missing SILICON_DISCORD_EXE"));
+        assert!(
+            p.is_absolute() && discord(&p),
+            "expected full path to Discord.exe"
+        );
+        p
+    };
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         CoInitializeEx(None, COINIT_MULTITHREADED)
@@ -179,16 +224,29 @@ fn signed_out_fields() {
     }
     let screen = desktop();
     assert!(screen.valid(), "no Windows desktop");
-    let mut launched = false;
+    let mut launcher: Option<std::process::Child> = None;
+    let mut finished = false;
     let mut attempts = 0;
     let mut last = String::new();
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(90) {
+    while start.elapsed() < Duration::from_secs(if web { 40 } else { 90 }) {
         let targets = Targets::collect(screen);
-        let mut state = "no visible Discord.exe window".to_owned();
+        let mut state = "no visible app window".to_owned();
         let mut visible = false;
         for &(root, outer) in &targets.windows {
-            let Some(pid) = owner(root) else { continue };
+            let pid = if web {
+                let mut pid = 0;
+                unsafe { GetWindowThreadProcessId(root, &mut pid) };
+                if !launcher.as_ref().is_some_and(|c| c.id() == pid) {
+                    continue;
+                }
+                pid
+            } else {
+                let Some(id) = owner(root) else {
+                    continue;
+                };
+                id
+            };
             visible = true;
             let fields = match unsafe { edits(&api, root, outer) } {
                 Ok(fields) => fields,
@@ -212,9 +270,27 @@ fn signed_out_fields() {
             };
             println!("Discord.exe {state}");
             let surface = Surface::freeze(outer).expect("cannot freeze the signed-out window");
-            let email = verify(&targets, root, outer, &surface, pair[0].0, "identifier");
-            let password = verify(&targets, root, outer, &surface, pair[1].0, "password");
+            let email = verify(
+                &targets,
+                root,
+                outer,
+                &surface,
+                pair[0].0,
+                "identifier",
+                web,
+            );
+            let password = verify(&targets, root, outer, &surface, pair[1].0, "password", web);
             if email && password {
+                if web {
+                    if let Some(child) = launcher.as_mut() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                }
+                println!(
+                    "PASS Discord {} signed-out fields",
+                    if web { "web" } else { "desktop" }
+                );
                 return;
             }
             attempts += 1;
@@ -223,16 +299,44 @@ fn signed_out_fields() {
                 "Discord.exe default field snap mismatch: {state}"
             );
         }
-        if !visible && !launched && exe.is_file() {
-            let child = Command::new(&exe)
-                .arg("--force-renderer-accessibility")
+        if !visible && launcher.is_none() && exe.is_file() {
+            let mut app = Command::new(&exe);
+            if web {
+                let profile =
+                    PathBuf::from(env::var_os("RUNNER_TEMP").unwrap()).join("Silicon-Discord-Edge");
+                app.arg(format!("--user-data-dir={}", profile.display()))
+                    .args([
+                        "--no-first-run",
+                        "--disable-sync",
+                        "--no-default-browser-check",
+                        "--disable-features=msEdgeFirstRunExperience",
+                        "--new-window",
+                        "--start-maximized",
+                        "--force-renderer-accessibility",
+                        "https://discord.com/login",
+                    ]);
+            } else {
+                app.current_dir(exe.parent().unwrap())
+                    .args(["--force-renderer-accessibility", "--disable-gpu"]);
+            }
+            let child = app
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
                 .expect("could not launch Discord.exe");
-            println!("Discord.exe launcher pid={}", child.id());
-            launched = true;
+            println!(
+                "{} launcher pid={}",
+                if web { "Edge" } else { "Discord" },
+                child.id()
+            );
+            launcher = Some(child);
+        }
+        if !finished {
+            if let Some(status) = launcher.as_mut().and_then(|p| p.try_wait().ok()).flatten() {
+                println!("Launcher exited after {:?}: {status}", start.elapsed());
+                finished = true;
+            }
         }
         if state != last {
             println!("Discord.exe +{}s {state}", start.elapsed().as_secs());
@@ -240,5 +344,5 @@ fn signed_out_fields() {
         }
         sleep(Duration::from_millis(1000));
     }
-    panic!("Discord.exe signed-out form not verified after 90s: {last}");
+    panic!("Discord signed-out form not verified: {last}");
 }
