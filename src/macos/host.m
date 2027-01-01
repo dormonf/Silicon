@@ -1,3 +1,4 @@
+#import "updates.h"
 #import "recent.h"
 #import "region.h"
 #import "retention.h"
@@ -778,6 +779,9 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
 - (void)settings:(id)sender {
     [self showPage:YES];
 }
+- (void)checkUpdate:(NSButton *)sender {
+    checkMacUpdate(sender);
+}
 - (void)showPage:(BOOL)settings {
     [self dismissPanel];
     if (!self.library) {
@@ -811,6 +815,11 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         if (active)
             nav.contentTintColor = NSColor.controlAccentColor;
     }
+    rowButton(side, @"Update", @"arrow.triangle.2.circlepath", NSMakeRect(18, 36, 130, 34), self,
+              @selector(checkUpdate:));
+    NSString *tag = [NSBundle.mainBundle objectForInfoDictionaryKey:@"SiliconReleaseTag"];
+    NSString *version = macVersion(tag) ? [tag substringFromIndex:7] : @"Development";
+    caption(side, version, NSMakeRect(20, 15, 136, 18), 11, NO).textColor = NSColor.secondaryLabelColor;
     caption(root, settings ? @"Settings" : @"History", NSMakeRect(186, 416, 480, 34), 23, YES);
     if (settings) {
         NSArray *letters = [self.preferences arrayForKey:@"CaptureKeys"] ?: @[ @"S", @"W", @"G" ];

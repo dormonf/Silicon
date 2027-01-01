@@ -46,6 +46,19 @@ Only original PNG captures marked by this version of Silicon are eligible. Use *
 
 **Delete All…** in the same window moves every PNG, JPEG and HEIC directly in the current folder to Trash after you confirm, including edited copies and images from other apps. Pinned captures and subfolders stay.
 
+## Mac versions and updates
+
+Choose **Update** at the bottom of the History or Settings sidebar. Silicon checks the 100 most recent GitHub releases only when asked. It looks for a published `macos-vX.Y.Z` or `macos-vX.Y.Z-preview.N` with an uploaded `Silicon-macOS-arm64.dmg`. The highest version wins, with a final release taking precedence over previews of the same version. Windows tags are ignored.
+
+Choose **Download DMG** to open the download in your browser. Save edits, quit Studio and Silicon, then drag Silicon to Applications and replace the old copy. Keep your screenshot folder and preferences. Ad hoc builds may require Screen Recording approval again.
+
+| Mac version | Build | Changes |
+| --- | --- | --- |
+| 1.1.6-preview.1 | 2 | JPEG and HEIC, History and Studio grids, selection and deletion, save in place, capture feedback, region styles and manual update checks |
+| 1.1.5-preview.1 | 1.1.5 | First Apple Silicon preview with capture, editing, sharing and cleanup |
+
+Before publishing a Mac build, increment `build`, set `version` and `tag` in `build-macos.sh`, and add a row here. Use the exact `SiliconReleaseTag` from the packaged Info.plist for GitHub. Publish a new tag for every update. Existing builds without the button require a manual download first.
+
 ## Local build permissions
 
 Use **Settings → Check Access…** to check the running copy. If macOS lists an enabled older build, quit Silicon, remove just its stale entry from Screen & System Audio Recording, add the current app and reopen it. The optional launch argument `--request-screen-access` asks macOS for access without taking a screenshot.
@@ -65,6 +78,6 @@ python3 -m pip install dmgbuild==1.6.5
 
 The script builds in a temporary directory, renders standard and Retina Finder artwork, creates a compressed read-only disk image and checks the Applications link. It copies the app out to a temporary location, verifies both signatures, rejects binaries containing your home directory path and runs the offscreen Studio fixture before writing the DMG and its SHA-256 file to `dist/`. Run it in a logged-in desktop session.
 
-For preview releases, create a separate GitHub prerelease from the tested commit with a tag like `macos-v1.1.5-preview.1`. Attach both files, verify their published hashes and update the versioned Mac links in README.md. Leave Windows Latest and its signed update manifest untouched. Do not mark a Mac-only release as Latest.
+For preview releases, create a separate GitHub prerelease from the tested commit with a tag matching the packaged `SiliconReleaseTag`. Attach both files, verify their published hashes and update the versioned Mac links in README.md. Leave Windows Latest and its signed update manifest untouched. Do not mark a Mac-only release as Latest.
 
 The default build is ad hoc signed. A production release needs [Developer ID signing and notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), including the hardened runtime, a trusted timestamp and verification of the stapled ticket. The preview script does not perform these steps.
