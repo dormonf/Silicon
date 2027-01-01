@@ -97,7 +97,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     [self bind];
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
-    self.folder = [NSUserDefaults.standardUserDefaults stringForKey:@"CaptureFolder"]
+    self.folder = [[self preferences] stringForKey:@"CaptureFolder"]
                       ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Pictures/Silicon"];
     self.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     NSImage *icon = [NSImage
@@ -139,6 +139,9 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
                        });
         return;
     }
+    // A saved path, including the default, doubles as the onboarding flag.
+    if (![[self preferences] stringForKey:@"CaptureFolder"])
+        [self welcome];
     EventTypeSpec event = {kEventClassKeyboard, kEventHotKeyPressed};
     if (InstallApplicationEventHandler(keyPressed, 1, &event, (__bridge void *)self, NULL) == noErr)
         [self bind];
@@ -148,31 +151,59 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
 - (void)quit:(id)sender {
     [NSApp terminate:nil];
 }
-- (void)choose:(id)sender {
+- (void)welcome {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Where should Silicon save your screenshots?";
+    alert.informativeText = @"Studio shows the PNGs in this folder. You can change it anytime "
+                            @"from the camera icon in the menu bar.";
+    [alert addButtonWithTitle:@"Use Pictures/Silicon"];
+    [alert addButtonWithTitle:@"Choose Folder…"];
+    [NSApp activateIgnoringOtherApps:YES];
+    while (YES) {
+        NSString *path = [alert runModal] == NSAlertFirstButtonReturn ? self.folder : [self pickFolder];
+        if (path && [self saveFolder:path])
+            return;
+    }
+}
+- (NSString *)pickFolder {
     NSOpenPanel *p = [NSOpenPanel openPanel];
     p.canChooseDirectories = YES;
     p.canChooseFiles = NO;
     p.canCreateDirectories = YES;
+    p.allowsMultipleSelection = NO;
+    p.prompt = @"Use Folder";
+    p.message = @"Choose where Silicon saves screenshots and looks for Studio history.";
+    p.directoryURL = [NSURL fileURLWithPath:self.folder isDirectory:YES];
     [NSApp activateIgnoringOtherApps:YES];
-    if ([p runModal] == NSModalResponseOK) {
-        self.folder = p.URL.path;
-        [NSUserDefaults.standardUserDefaults setObject:self.folder forKey:@"CaptureFolder"];
-    }
+    return [p runModal] == NSModalResponseOK ? p.URL.path : nil;
 }
-- (BOOL)prepare {
+- (void)choose:(id)sender {
+    NSString *path = [self pickFolder];
+    if (path)
+        [self saveFolder:path];
+}
+- (NSUserDefaults *)preferences {
+    return NSUserDefaults.standardUserDefaults;
+}
+- (BOOL)saveFolder:(NSString *)path {
+    if (![self prepareFolder:path])
+        return NO;
+    self.folder = path;
+    [[self preferences] setObject:path forKey:@"CaptureFolder"];
+    return YES;
+}
+- (BOOL)prepareFolder:(NSString *)path {
     NSError *error = nil;
-    if (![NSFileManager.defaultManager createDirectoryAtPath:self.folder
-                                 withIntermediateDirectories:YES
-                                                  attributes:nil
-                                                       error:&error] ||
-        ![NSFileManager.defaultManager isWritableFileAtPath:self.folder]) {
-        message(error.localizedDescription ?: @"Choose a writable screenshot folder.");
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if (![fm createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:&error] ||
+        ![fm isWritableFileAtPath:path] || ![fm isReadableFileAtPath:path]) {
+        message(error.localizedDescription ?: @"Choose a folder Silicon can read and write.");
         return NO;
     }
     return YES;
 }
 - (void)history:(id)sender {
-    if (![self prepare])
+    if (![self prepareFolder:self.folder])
         return;
     if (self.studio.running && [self.studio.arguments.firstObject isEqual:self.folder]) {
         [[NSRunningApplication
@@ -204,7 +235,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
           self.busy = NO;
           return;
       }
-      if (![self prepare]) {
+      if (![self prepareFolder:self.folder]) {
           self.busy = NO;
           return;
       }
@@ -222,9 +253,18 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
           if (png) {
               NSPasteboard *pb = NSPasteboard.generalPasteboard;
               [pb clearContents];
-              [pb setData:png forType:NSPasteboardTypePNG];
-          } else if (result != 0)
-              message(@"Capture failed. Check screen recording access and the capture folder.");
+              if (![pb setData:png forType:NSPasteboardTypePNG])
+                  message(@"The PNG was saved, but copying to the clipboard failed.");
+          } else if (result == -2)
+              message(@"Could not save the screenshot. Choose a writable folder with free space.");
+          else if (result == -3)
+              message(@"Could not launch the macOS screenshot tool.");
+          else if (result == -5)
+              message(@"The macOS screenshot tool did not produce a readable PNG.");
+          else if (result == 1)
+              message(@"The screenshot was saved, but Silicon could not read it for copying.");
+          else if (result != 0)
+              message(@"macOS could not complete this capture. Try selecting the region again.");
         });
       });
     });

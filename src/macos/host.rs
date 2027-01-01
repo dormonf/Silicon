@@ -37,35 +37,89 @@ fn capture(mode: i32, path: &Path, mut command: Command) -> i32 {
     if !path.is_absolute() || path.exists() {
         return -1;
     }
-    // Publish only complete images to the watched folder.
+    run_capture(
+        path,
+        |staging| {
+            command
+                .args(["-x", "-t", "png"])
+                .args(args)
+                .arg(staging)
+                .status()
+                .map(|status| status.success())
+        },
+        mode != 2,
+    )
+}
+
+fn run_capture(
+    path: &Path,
+    run: impl FnOnce(&Path) -> std::io::Result<bool>,
+    interactive: bool,
+) -> i32 {
+    use std::{fs, os::unix::fs::DirBuilderExt};
+    // macOS stages its own output by prefixing the filename with a dot.
+    // A dot-prefixed destination collides with that temporary file.
+    // Hide the directory instead so Studio sees only completed captures.
     let Some(file) = path.file_name() else {
         return -1;
     };
-    let staging = path.with_file_name(format!(".{}", file.to_string_lossy()));
-    if staging.try_exists().unwrap_or(true) {
-        return -1;
+    let dir = path.with_file_name(format!(".{}.capture", file.to_string_lossy()));
+    if fs::DirBuilder::new().mode(0o700).create(&dir).is_err() {
+        return -2;
     }
-    let result = command
-        .args(["-x", "-t", "png"])
-        .args(args)
-        .arg(&staging)
-        .status();
-    let code = match result {
-        Ok(status)
-            if status.success()
-                && image::image_dimensions(&staging).is_ok()
-                && !path.exists()
-                && std::fs::rename(&staging, path).is_ok() =>
-        {
-            1
-        }
-        Ok(_) if mode != 2 && !staging.exists() => 0, // Escape or Control-copy
-        _ => -1,
+    let staging = dir.join("capture.png");
+    let code = match run(&staging) {
+        Err(_) => -3,
+        Ok(_) if interactive && !staging.exists() => 0,
+        Ok(false) => -4,
+        Ok(true) if image::image_dimensions(&staging).is_err() => -5,
+        Ok(true) if path.exists() || fs::rename(&staging, path).is_err() => -2,
+        Ok(true) => 1,
     };
     if code < 0 {
-        let _ = std::fs::remove_file(staging);
+        let _ = fs::remove_file(&staging);
     }
+    let _ = fs::remove_dir(&dir);
     code
+}
+
+#[test]
+fn region_capture_publishes_complete_png_only() {
+    let root = std::env::temp_dir().join(format!("silicon-region-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let file = root.join("Silicon test.png");
+    assert_eq!(
+        run_capture(
+            &file,
+            |stage| {
+                assert!(!stage
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with('.'));
+                assert!(!file.exists());
+                image::RgbaImage::new(32, 24).save(stage).unwrap();
+                Ok(true)
+            },
+            true
+        ),
+        1
+    );
+    assert_eq!(image::open(&file).unwrap().width(), 32);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(
+        run_capture(
+            &file,
+            |stage| {
+                std::fs::write(stage, b"truncated")?;
+                Ok(true)
+            },
+            true
+        ),
+        -5
+    );
+    assert!(!file.exists());
+    std::fs::remove_dir(root).unwrap();
 }
 
 #[test]
