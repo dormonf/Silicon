@@ -33,7 +33,7 @@ public static class SignInWindow {
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref Point p);
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point p);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
-    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h,uint id,IntPtr wp,IntPtr lp);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,uint flags);
     public static IntPtr Settings() {
         IntPtr found = IntPtr.Zero;
         EnumWindows((h, unused) => {
@@ -98,8 +98,8 @@ function Get-Controls([bool]$workspace) {
             try { $drawn = [SignInWindow]::PrintWindow($window,$dc,3) }
             finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
             if (!$drawn) {continue}
-            if ($workspace -and $attempt -in 0,13) {
-                $bmp.Save("$pwd\build\ui-review\SignIn-$before-$save-$attempt.png",[Drawing.Imaging.ImageFormat]::Png)
+            if ($workspace -and $attempt -eq 13) {
+                $bmp.Save("$pwd\build\ui-review\SignIn-Diagnostic.png",[Drawing.Imaging.ImageFormat]::Png)
             }
             $scale = $r.Right / 740.0
             # Locate the active tab's orange underline and derive the second tab's center.
@@ -153,6 +153,7 @@ function Get-Controls([bool]$workspace) {
             }
             $phase = 'Save button'
             if ($left -ge $r.Right) {continue}
+            $bmp.Save("$pwd\build\ui-review\SignIn-$($ticks[0]).png",[Drawing.Imaging.ImageFormat]::Png)
             return @{X=$cx;Y=$rows[0];Enabled=$ticks[0];Minimized=$ticks[1];Footer=$footer;Save=$left+32*$scale;Cancel=$left-32*$scale}
         } finally { $bmp.Dispose() }
     }
@@ -175,6 +176,11 @@ function Test-Choice([bool]$before,[bool]$save) {
         [void][SignInWindow]::GetWindowThreadProcessId($window,[ref]$owner)
         $studio = Get-Process -Id $owner
         Assert-Client
+        # Repeated launches cascade below the VM's 768-pixel desktop. Keep
+        # the real client size and position its top-left inside the work area.
+        if (![SignInWindow]::SetWindowPos($window,[IntPtr]::Zero,20,20,0,0,1)) {
+            throw 'Could not place the synthetic Settings window'
+        }
         [void][SignInWindow]::SetForegroundWindow($window)
         [void][SignInWindow]::SetCursorPos(2,2)
         Start-Sleep -Milliseconds 1000
