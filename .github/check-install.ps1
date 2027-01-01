@@ -7,6 +7,12 @@ $app = Join-Path $appDir 'Silicon.exe'
 $dir = Join-Path $env:LOCALAPPDATA 'Silicon'
 $ready = Join-Path $dir 'ready.txt'
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Silicon.lnk'
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$expectedStartup = '"' + $app + '" --tray'
+function Get-SiliconStartup {
+    (Get-ItemProperty -LiteralPath $run -ErrorAction SilentlyContinue).'Silicon Capture'
+}
+if ($null -ne (Get-SiliconStartup)) {throw 'Expected a clean startup configuration'}
 $msi = (Resolve-Path -LiteralPath dist\Silicon-Windows-x64.msi).Path
 if ((Test-Path $appDir) -or (Test-Path $dir) -or (Test-Path $link)) {throw 'Clean image required'}
 function Invoke-SiliconMsi([string]$mode) {
@@ -19,6 +25,8 @@ function Send-SiliconCommand([string]$cmd) {
 }
 Invoke-SiliconMsi '/i'
 if (!(Test-Path $link) -or (Test-Path $dir)) {throw 'Install shortcut missing or app started early'}
+if ((Get-SiliconStartup) -cne $expectedStartup) {throw 'MSI did not register quiet startup at sign-in'}
+Write-Host 'PASS MSI registered the quoted per-user sign-in command without opening Studio'
 $unpacked = Join-Path $env:RUNNER_TEMP 'SiliconZip'
 Expand-Archive -LiteralPath dist\Silicon-Windows-x64.zip -DestinationPath $unpacked
 foreach ($file in 'Silicon.exe','Silicon.Studio.exe','Start here.txt','THIRD-PARTY-NOTICES.txt') {
@@ -244,6 +252,7 @@ try {
     [IO.File]::WriteAllText($settingsPath, $doc.Replace('</Preferences>', '<StartMinimized>false</StartMinimized></Preferences>'))
     Test-SiliconWindowLaunch 'minimize disabled'
 } finally { [IO.File]::WriteAllText($settingsPath, $prior) }
+& "$PSScriptRoot\check-signin-ui.ps1" -Exe $app
 foreach ($lib in $testLibraries) {
     $copy = Join-Path $appDir $lib.Name
     if ((Get-FileHash -LiteralPath $copy).Hash -eq (Get-FileHash -LiteralPath $lib.FullName).Hash) {
@@ -256,3 +265,19 @@ if ((Test-Path $app) -or (Test-Path $link) -or !(Test-Path $png.FullName) -or !(
     throw 'Incomplete removal or lost user data'
 }
 Write-Host 'PASS clean exit and uninstall with capture and settings preserved'
+if ($null -ne (Get-SiliconStartup)) {throw 'MSI left a startup command after removal'}
+Write-Host 'PASS MSI removed its own sign-in entry'
+
+# A replacement entry must survive both installation and removal. Only use
+# an inert value on this disposable runner, never run the replacement.
+$other = 'Silicon test fixture (unrelated)'
+New-ItemProperty -LiteralPath $run -Name 'Silicon Capture' -Value $other -PropertyType String | Out-Null
+try {
+    Invoke-SiliconMsi '/i'
+    if ((Get-SiliconStartup) -cne $other) {throw 'MSI overwrote a foreign entry'}
+    Invoke-SiliconMsi '/x'
+    if ((Get-SiliconStartup) -cne $other) {throw 'MSI uninstaller removed a foreign entry'}
+    Write-Host 'PASS a different startup entry survived install and uninstall'
+} finally {
+    if ((Get-SiliconStartup) -ceq $other) {Remove-ItemProperty -LiteralPath $run -Name 'Silicon Capture'}
+}

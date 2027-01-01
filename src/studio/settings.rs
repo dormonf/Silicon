@@ -37,6 +37,8 @@ pub struct Settings {
     save_as: String,
     on_top: bool,
     watch: bool,
+    #[cfg(feature = "distribution")]
+    signin: Result<crate::signin::Preference, String>,
     copy_text: bool,
     #[cfg(feature = "distribution")]
     updates: Updates,
@@ -71,6 +73,8 @@ impl Settings {
             save_as: prefs::get(&doc, "SaveAsFolder"),
             on_top: prefs::get(&doc, "OnTop") == "true",
             watch: prefs::get(&doc, "Watch") == "true",
+            #[cfg(feature = "distribution")]
+            signin: crate::signin::Preference::load(),
             copy_text: prefs::get(&doc, "CopyTextImmediately") == "true",
             #[cfg(feature = "distribution")]
             updates: Updates::new(&doc),
@@ -133,8 +137,15 @@ impl Settings {
         }
         prefs::set(&mut doc, "SaveAsFolder", save_as);
         prefs::set(&mut doc, "EditorDisplay", &self.editor_display);
-        prefs::replace(&dir, &doc)
-            .map_err(|e| (self.page, format!("Could not save your settings. {e}")))?;
+        let persist = || prefs::replace(&dir, &doc);
+        #[cfg(feature = "distribution")]
+        let saved = match &self.signin {
+            Ok(pref) if pref.changed() => pref.save(persist).map_err(|e| (Page::Workspace, e)),
+            _ => persist().map_err(|e| (self.page, e)),
+        };
+        #[cfg(not(feature = "distribution"))]
+        let saved = persist().map_err(|e| (self.page, e));
+        saved.map_err(|(page, e)| (page, format!("Could not save your settings. {e}")))?;
         send_to_host(63);
         signal("saved");
         Ok(())
@@ -385,6 +396,20 @@ impl Settings {
         folder_field(ui, "Save As folder", &mut self.save_as);
         ui.add_space(11.);
         heading(ui, "Window behavior");
+        #[cfg(feature = "distribution")]
+        match &mut self.signin {
+            Ok(pref) => {
+                ui.checkbox(&mut pref.selected, "Start Silicon with Windows")
+                    .on_hover_text("Start quietly in the tray when you sign in. Windows startup settings also apply.");
+            }
+            Err(reason) => {
+                ui.add_enabled(
+                    false,
+                    egui::Checkbox::new(&mut false, "Start Silicon with Windows"),
+                );
+                note(ui, reason);
+            }
+        }
         ui.checkbox(
             &mut self.profile.start_minimized,
             "Start minimized to the system tray",

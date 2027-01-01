@@ -2,8 +2,12 @@ SILICON   /   WINDOWS x64
 
 Installed with the MSI? Open Silicon from the Start menu.
 Using the ZIP? Extract everything first and run Silicon.exe. Keep
-Silicon.Studio.exe beside it. Neither version starts with Windows.
+Silicon.Studio.exe beside it.
 Studio requires a graphics driver with OpenGL 2.0 or newer.
+
+Silicon starts quietly when you sign in to Windows. To turn this off,
+open Settings > Workspace, clear Start Silicon with Windows and save.
+For a ZIP copy, do this before moving or deleting the app folder.
 
 After setup, Silicon starts in the system tray. Click its tray icon
 or launch Silicon again to open your captures. To open the library

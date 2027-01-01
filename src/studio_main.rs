@@ -18,6 +18,8 @@ mod profile;
 #[cfg(all(test, not(windows)))]
 #[path = "studio/editor/render.rs"]
 mod render;
+#[cfg(all(windows, feature = "distribution"))]
+mod signin;
 #[cfg(windows)]
 mod snap;
 #[cfg(windows)]

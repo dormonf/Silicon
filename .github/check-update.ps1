@@ -134,14 +134,28 @@ function Test-SiliconUpgrade([string]$directory, [bool]$automatic) {
 Invoke-SiliconInstaller '/i' $priorMsi
 $reg = 'HKCU:\Software\dormonf\Silicon'
 if ((Get-ItemPropertyValue $reg Version) -ne '1.1.0') { throw 'Expected installed 1.1.0' }
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$prefs = 'HKCU:\Software\dormonf\SiliconPreferences'
+if ($null -ne (Get-ItemProperty -LiteralPath $runKey).'Silicon Capture') {throw 'Unexpected prior startup entry'}
+# Model an existing opt-out on this disposable upgrade fixture.
+if (!(Test-Path $prefs)) { New-Item -Path $prefs | Out-Null }
+New-ItemProperty -LiteralPath $prefs -Name SignInInitialized -Value '1' -PropertyType String | Out-Null
 Test-SiliconUpgrade $installed $true
 if ((Get-ItemPropertyValue $reg Version) -ne $version) { throw 'MSI registration did not update' }
+if ($null -ne (Get-ItemProperty -LiteralPath $runKey).'Silicon Capture') { throw 'Upgrade re-enabled startup' }
 Invoke-SiliconInstaller '/x' "$feed\$name.msi"
 if (Test-Path "$installed\Silicon.exe") { throw 'Updated MSI did not uninstall' }
+if ((Get-ItemPropertyValue $prefs SignInInitialized) -ne '1') {throw 'Uninstall discarded sign-in opt-out'}
+Remove-ItemProperty -LiteralPath $prefs -Name SignInInitialized
+Write-Host 'PASS MSI upgrade, restart and uninstall preserved sign-in opt-out'
 Write-Host 'PASS MSI major upgrade, registration and uninstall'
 
 Set-Content -LiteralPath "$portable\keep.txt" -Value 'unrelated'
 Test-SiliconUpgrade $portable $true
+if ((Get-ItemPropertyValue $runKey 'Silicon Capture') -cne ('"' + $portable + '\Silicon.exe" --tray')) {
+    throw 'Wrong portable startup command'
+}
+Remove-ItemProperty -LiteralPath $runKey -Name 'Silicon Capture'
 if ((Get-Content -LiteralPath "$portable\keep.txt") -ne 'unrelated') { throw 'Portable upgrade touched unrelated file' }
 Write-Host 'PASS unattended ZIP upgrade preserves unrelated files'
 
@@ -153,6 +167,8 @@ $profileText = $profileText -replace '<AutomaticUpdates>[^<]*</AutomaticUpdates>
 [IO.File]::WriteAllText($settings, $profileText.Replace('</Preferences>', '<AutomaticUpdates>false</AutomaticUpdates></Preferences>'))
 Set-Content -LiteralPath "$portable\keep.txt" -Value 'unrelated'
 Test-SiliconUpgrade $portable $false
+if ($null -ne (Get-ItemProperty -LiteralPath $runKey).'Silicon Capture') { throw 'Restored externally removed startup' }
+Write-Host 'PASS ZIP registration and external startup removal respected'
 if ((Get-Content -LiteralPath "$portable\keep.txt") -ne 'unrelated') { throw 'Portable upgrade touched unrelated file' }
 Write-Host 'PASS manual ZIP upgrade preserves unrelated files'
 

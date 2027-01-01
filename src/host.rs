@@ -567,6 +567,16 @@ fn visibility(pid: u32) -> i32 {
     }
 }
 pub fn main() {
+    #[cfg(feature = "distribution")]
+    if let Some(arg @ ("--setup-signin" | "--remove-signin")) = std::env::args().nth(1).as_deref() {
+        // The per-user installer must never open Studio or contact the live tray.
+        let result = if arg == "--setup-signin" {
+            crate::signin::initialize()
+        } else {
+            crate::signin::uninstall()
+        };
+        std::process::exit(i32::from(result.is_err()));
+    }
     #[cfg(all(feature = "distribution", target_arch = "x86_64"))]
     if std::env::args().nth(1).as_deref() == Some("--apply-update") {
         return crate::update::apply();
@@ -696,6 +706,12 @@ fn start() -> Result<(), String> {
         let taskbar = RegisterWindowMessageW(w!("TaskbarCreated"));
         TASKBAR.store(taskbar, Ordering::Relaxed);
         app.bind(profile)?;
+        #[cfg(feature = "distribution")]
+        if matches!(action, "tray" | "workspace" | "settings") {
+            if let Err(reason) = crate::signin::initialize() {
+                log(&app.dir, &reason);
+            }
+        }
         #[cfg(all(feature = "distribution", target_arch = "x86_64"))]
         SetTimer(window, 4, 5000, None);
         if let Some(id) = launch {

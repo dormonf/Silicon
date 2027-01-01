@@ -29,5 +29,15 @@
     <Feature Id="Main" Title="Silicon" Level="1">
       <ComponentRef Id="SiliconPackage" />
     </Feature>
+    <!-- Per-user only. Leave a disabled, removed or reassigned entry alone.
+         The upgrade's removal phase must preserve the original choice. -->
+    <CustomAction Id="SetupSignIn" FileKey="Tray" ExeCommand="--setup-signin"
+                  Execute="commit" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="RemoveSignIn" FileKey="Tray" ExeCommand="--remove-signin"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="SetupSignIn" After="InstallFiles">NOT Installed AND $SiliconPackage = 3</Custom>
+      <Custom Action="RemoveSignIn" Before="RemoveFiles">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
   </Product>
 </Wix>

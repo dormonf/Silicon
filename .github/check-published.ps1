@@ -2,7 +2,7 @@
 # replacement feed, injected settings or timer manipulation in this test.
 param(
     [Parameter(Mandatory)][ValidateSet('msi','zip')][string]$Package,
-    [Parameter(Mandatory)][ValidateSet('1.1.0','1.1.1','1.1.2','1.1.3')][string]$Baseline
+    [Parameter(Mandatory)][ValidateSet('1.1.0','1.1.1','1.1.2','1.1.3','1.1.4')][string]$Baseline
 )
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
@@ -25,6 +25,10 @@ $hash = @{
     '1.1.3' = @{
         msi = '6c5b35efb842c73e4946f1519b9326c95d80317e0cd730e530da1fc30da574db'
         zip = 'df7ddaf004ff986a5d5f67c2521c5fc6d432274874fd0f29f81f2c87f69f3aab'
+    }
+    '1.1.4' = @{
+        msi = '59122b569eeb96377989e1dde97a2fc1d4cc44282a7a1a9d475244c7a86b4f5f'
+        zip = 'b8d9501f1b635263265a8996781be995dcdf49134cf02b849a9f46e8ee5c0d6e'
     }
 }
 $data = Join-Path $env:LOCALAPPDATA 'Silicon'
@@ -121,6 +125,11 @@ foreach ($file in 'Silicon.exe','Silicon.Studio.exe','Start here.txt','THIRD-PAR
     if ((Get-FileHash "$dir\$file").Hash -ne (Get-FileHash "$ref\$file").Hash) {throw "Installed file differs from release: $file"}
 }
 Wait-SiliconState { !(Test-Path $stage) } 'staging cleanup' 20
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+if ((Get-ItemPropertyValue $runKey 'Silicon Capture') -cne ('"' + $exe + '" --tray')) {
+    throw 'Updated installation did not register the expected per-user startup command'
+}
+Write-Host 'PASS upgraded installation registered the correct quiet Windows sign-in command'
 $call = Start-Process $exe -ArgumentList '--monitor' -PassThru -WindowStyle Hidden
 if (!$call.WaitForExit(10000) -or $call.ExitCode) {throw 'Capture command failed'}
 Wait-SiliconState { Get-ChildItem $captures -Filter '*.png' -File | Where-Object { $_.FullName -ne $kept -and $_.Length -gt 0 } } 'new PNG' 20
@@ -128,6 +137,6 @@ if ($new.HasExited -or (Get-Content $ready -First 1) -ne "$($new.Id)") {throw 'T
 Write-Host 'PASS both executable versions, all four package hashes, install type, cleanup and post-update capture'
 $quit = Start-Process $exe -ArgumentList '--quit' -WindowStyle Hidden -PassThru
 if (!$quit.WaitForExit(10000) -or $quit.ExitCode -or !$new.WaitForExit(10000)) {throw 'Updated tray did not quit'}
-if ($Baseline -in '1.1.2','1.1.3') {
+if ($Baseline -in '1.1.3','1.1.4') {
     & "$PSScriptRoot\check-startup.ps1" -Exe $exe
 }

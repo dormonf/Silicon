@@ -2,7 +2,11 @@
 
 **[Download the Windows x64 installer](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.msi)** · [ZIP](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.zip) · [Release notes and checksums](https://github.com/dormonf/Silicon/releases/latest)
 
-Run the MSI and open **Silicon** from Start. For the ZIP, extract all files together and launch **Silicon.exe**. Studio needs a graphics driver with OpenGL 2.0 or newer. These packages are unsigned. They do not change Windows startup or close another capture tool.
+Run the MSI and open **Silicon** from Start. For the ZIP, extract all files together and launch **Silicon.exe**. Studio needs a graphics driver with OpenGL 2.0 or newer. These packages are unsigned. Silicon leaves other capture tools running.
+
+**Start Silicon with Windows** is on by default for your Windows account. The installer registers it during setup. The ZIP registers it when you first start Silicon. At sign-in Silicon runs quietly in the tray. To opt out, clear **Settings → Workspace → Start Silicon with Windows** and choose **Save settings**. This is independent of the **Start minimized** option. Windows can also block startup under **Apps → Startup**.
+
+The MSI removes its own sign-in command on uninstall. Before moving or deleting a ZIP copy, turn off **Start Silicon with Windows**. After moving, you can turn it back on from the new location.
 
 On a new profile, press **Ctrl+Alt+S** to capture a region. The first launch offers to review shortcuts from Screenpresso, ShareX and Greenshot in standard local folders. Select **Review shortcuts** to read a configuration, check the actions to copy and choose **Import selected**. You can also keep the defaults and return to **Settings → Shortcuts → Import shortcuts** later. Unsupported actions, including numeric ShareX job IDs, are skipped. Only shortcuts are copied. If another tool still holds a key, exit that tool or reassign the shortcut.
 
@@ -18,7 +22,7 @@ Silicon is a local screenshot and recording utility. Both the tray app and the o
 
 **Already using 1.1.0 through 1.1.2?** Choose **Settings → Updates → Check for updates** once to get the new startup check immediately, or wait for your existing daily check.
 
-Starting with 1.1.3, the public Windows x64 app checks GitHub in the background when the tray starts, including at Windows sign-in if you have configured Silicon to launch then. It checks again once a day while running. Opening Studio or taking a screenshot with an existing tray does not trigger another check.
+Starting with 1.1.3, the public Windows x64 app checks GitHub in the background when the tray starts, including at Windows sign-in. It checks again once a day while running. Opening Studio or taking a screenshot with an existing tray does not trigger another check.
 
 No login, scheduled task or separate updater installation is needed. Silicon downloads a signed description of the current release, verifies it with the built-in public key, then checks the SHA-256 digest of the matching package. The updater sends no screenshots, preferences or shortcuts. Windows may still display an unknown-publisher warning during manual installation.
 
