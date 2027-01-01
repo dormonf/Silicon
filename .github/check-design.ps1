@@ -104,6 +104,8 @@ public static class DesignWindow {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
     [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int height, bool repaint);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int metric);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint id);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
@@ -119,6 +121,9 @@ function Assert-Studio {
 }
 function Resize-Studio([int]$width,[int]$height) {
     Assert-Studio
+    if ($width + 36 -gt [DesignWindow]::GetSystemMetrics(0) -or $height + 54 -gt [DesignWindow]::GetSystemMetrics(1)) {
+        throw 'Studio comparison would exceed the hosted display'
+    }
     $client = [DesignWindow+Rect]::new()
     $outer = [DesignWindow+Rect]::new()
     if (![DesignWindow]::GetClientRect($window,[ref]$client) -or ![DesignWindow]::GetWindowRect($window,[ref]$outer)) {throw 'No window bounds'}
@@ -127,7 +132,7 @@ function Resize-Studio([int]$width,[int]$height) {
     # The first HWND size can precede Windows finishing its non-client metrics.
     # Measure the settled result and correct the request, never resample a PNG.
     for ($attempt=0; $attempt -lt 4; $attempt++) {
-        if ($client.Right -ne $width -or $client.Bottom -ne $height) {
+        if ($attempt -eq 0 -or $client.Right -ne $width -or $client.Bottom -ne $height) {
             if (![DesignWindow]::MoveWindow($window,12,8,$w,$h,$true)) {throw 'Resize failed'}
         }
         Start-Sleep -Milliseconds 900
@@ -165,14 +170,17 @@ function Get-StudioPixels([string]$name) {
             for ($x=8;$x -lt $b.Right;$x+=11) { [void]$colors.Add($bmp.GetPixel($x,$y).ToArgb()) }
         }
         if (!$drawn -or $colors.Count -lt 12) {throw "Empty $name render"}
+        if ($name -and ($bmp.GetPixel(($b.Right - 3),7).ToArgb() -band 0xffffff) -ne 0x181b20) {
+            throw "Empty $name render"
+        }
         if ($name) {
             $bmp.Save("$out\$variation-$name.png",[Drawing.Imaging.ImageFormat]::Png)
             Write-Host "PASS $variation $name $($b.Right) x $($b.Bottom)"
         }
-        if ($b.Right -eq 1050) {
+        if ($b.Right -eq 984) {
             $sample = [Collections.Generic.List[int]]::new()
-            for ($y=324;$y -lt 376;$y++) {
-                for ($x=499;$x -lt 551;$x++) { $sample.Add($bmp.GetPixel($x,$y).ToArgb()) }
+            for ($y=300;$y -lt 352;$y++) {
+                for ($x=384;$x -lt 436;$x++) { $sample.Add($bmp.GetPixel($x,$y).ToArgb()) }
             }
             return ,$sample.ToArray()
         }
@@ -184,11 +192,11 @@ function Post-Client([int]$message,[int]$key,[int]$value) {
 }
 function Test-Undo {
     $original = Save-Client 'Editor'
-    # Select a numbered step with N and place it at the center of this client.
+    # Select a numbered step with N and place it beside the sample display.
     Post-Client 0x100 78 0x310001
     Post-Client 0x101 78 (-1070530559)
     Start-Sleep -Milliseconds 300
-    $point = (350 -shl 16) + 525
+    $point = (326 -shl 16) + 410
     Post-Client 0x200 0 $point
     Start-Sleep -Milliseconds 150
     Post-Client 0x201 1 $point
@@ -253,6 +261,9 @@ foreach ($variation in 'Before','After') {
             $profile = [xml](Get-Content -LiteralPath $settings -Raw)
             if ($profile.Preferences.Folder -ne $images) {throw 'Unexpected capture library'}
             [void][DesignWindow]::SetForegroundWindow($window)
+            # Keep the disposable VM pointer out of the client so hover tips
+            # cannot obscure the content being compared.
+            [void][DesignWindow]::SetCursorPos(2,2)
             Start-Sleep -Milliseconds 2500
             $initial = [DesignWindow+Rect]::new()
             [void][DesignWindow]::GetClientRect($window,[ref]$initial)
@@ -274,7 +285,7 @@ foreach ($variation in 'Before','After') {
                     Save-Client 'Settings'
                 }
                 editor {
-                    Resize-Studio 1050 700
+                    Resize-Studio 984 680
                     try { Test-Undo }
                     finally {
                         Resize-Studio 820 540
