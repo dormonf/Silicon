@@ -514,6 +514,8 @@ fn video_region(repeat: bool) -> Result<Option<Rect>, String> {
     Ok(Some(r))
 }
 pub fn run() -> Result<(), String> {
+    // This includes pins, recognition and media windows without a workspace.
+    let _active_studio = Event::new("Active", true);
     let action = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "--workspace".into());

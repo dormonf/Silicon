@@ -23,6 +23,8 @@ enum Page {
     Workspace,
     Shortcuts,
     Recording,
+    #[cfg(feature = "distribution")]
+    Updates,
     Help,
 }
 
@@ -36,6 +38,8 @@ pub struct Settings {
     on_top: bool,
     watch: bool,
     copy_text: bool,
+    #[cfg(feature = "distribution")]
+    updates: Updates,
     editor_display: String,
     displays: Vec<Display>,
     listening: Option<usize>,
@@ -68,6 +72,8 @@ impl Settings {
             on_top: prefs::get(&doc, "OnTop") == "true",
             watch: prefs::get(&doc, "Watch") == "true",
             copy_text: prefs::get(&doc, "CopyTextImmediately") == "true",
+            #[cfg(feature = "distribution")]
+            updates: Updates::new(&doc),
             editor_display: prefs::get(&doc, "EditorDisplay"),
             displays: vec![],
             listening: None,
@@ -119,6 +125,8 @@ impl Settings {
             ("OnTop", self.on_top),
             ("Watch", self.watch),
             ("CopyTextImmediately", self.copy_text),
+            #[cfg(feature = "distribution")]
+            ("AutomaticUpdates", self.updates.automatic),
         ] {
             prefs::set(&mut doc, tag, if enabled { "true" } else { "false" });
         }
@@ -184,15 +192,21 @@ impl Settings {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let width =
-                        ((ui.available_width() - 4. * ui.spacing().item_spacing.x) / 5.).min(136.);
-                    for (page, title) in [
+                    let pages = [
                         (Page::Capture, "Capture"),
                         (Page::Workspace, "Workspace"),
                         (Page::Shortcuts, "Shortcuts"),
                         (Page::Recording, "Recording"),
+                        #[cfg(feature = "distribution")]
+                        (Page::Updates, "Updates"),
                         (Page::Help, "Help"),
-                    ] {
+                    ];
+                    let count = pages.len() as f32;
+                    let width = ((ui.available_width()
+                        - (count - 1.) * ui.spacing().item_spacing.x)
+                        / count)
+                        .min(136.);
+                    for (page, title) in pages {
                         let selected = page == self.page;
                         let label =
                             RichText::new(title)
@@ -268,6 +282,8 @@ impl Settings {
                                 heading(ui, "Video and audio");
                                 media::recording_settings(ui);
                             }
+                            #[cfg(feature = "distribution")]
+                            Page::Updates => self.updates.ui(ui),
                             Page::Help => help(ui),
                         }
                     });
@@ -585,6 +601,100 @@ impl Settings {
             self.stop_listening();
         }
     }
+}
+
+#[cfg(feature = "distribution")]
+struct Updates {
+    automatic: bool,
+    tray_ready: bool,
+    status: String,
+    next_read: std::time::Instant,
+}
+
+#[cfg(feature = "distribution")]
+impl Updates {
+    fn new(doc: &str) -> Self {
+        Self {
+            automatic: prefs::get(doc, "AutomaticUpdates") != "false",
+            tray_ready: false,
+            status: String::new(),
+            next_read: std::time::Instant::now(),
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui) {
+        // Only the tray contacts GitHub. Limit local reads to one per second
+        // while this page is open, regardless of Studio's frame rate.
+        let now = std::time::Instant::now();
+        if now >= self.next_read {
+            let dir = data_dir();
+            self.tray_ready = dir.join("ready.txt").is_file();
+            self.status = if self.tray_ready {
+                Self::read_status(&dir.join("update-status.txt"))
+            } else {
+                "Start Silicon from the Start menu or open Silicon.exe to check for updates.".into()
+            };
+            self.next_read = now + Duration::from_secs(1);
+        }
+        ui.ctx()
+            .request_repaint_after(self.next_read.saturating_duration_since(now));
+
+        heading(ui, concat!("Silicon ", env!("CARGO_PKG_VERSION")));
+        ui.add_space(4.);
+        egui::Frame::new()
+            .fill(PAPER)
+            .inner_margin(12)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(RichText::new(&self.status).color(INK).strong());
+                ui.add_space(4.);
+                let check = orange("Check for updates").min_size(Vec2::new(156., 32.));
+                if ui.add_enabled(self.tray_ready, check).clicked() {
+                    send_to_host(67);
+                    self.status = "Checking for updates…".into();
+                    self.next_read = now + Duration::from_secs(1);
+                    ui.ctx().request_repaint();
+                }
+                note(
+                    ui,
+                    "Manual checks install available updates even if automatic updates are off.",
+                );
+            });
+        ui.add_space(14.);
+        heading(ui, "Automatic updates");
+        ui.checkbox(&mut self.automatic, "Keep Silicon up to date automatically");
+        note(
+            ui,
+            "Silicon checks GitHub for stable releases and verifies each download.",
+        );
+        ui.add_space(10.);
+        heading(ui, "When updates install");
+        note(ui, "Close all Silicon windows and leave Silicon running in the tray. It will restart when idle to install the update.");
+    }
+
+    fn read_status(path: &Path) -> String {
+        use std::io::Read;
+        let mut message = String::new();
+        match fs::File::open(path).and_then(|file| file.take(2048).read_to_string(&mut message)) {
+            Ok(_) if !message.trim().is_empty() => message.trim().to_owned(),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                "Could not read update status.".into()
+            }
+            _ => "No update check yet.".into(),
+        }
+    }
+}
+
+#[cfg(all(test, feature = "distribution"))]
+#[test]
+fn automatic_updates_default_on_and_respect_saved_choice() {
+    let mut doc = "<Preferences><Other>kept</Other></Preferences>".to_string();
+    assert!(Updates::new(&doc).automatic);
+    prefs::set(&mut doc, "AutomaticUpdates", "false");
+    assert!(!Updates::new(&doc).automatic);
+    prefs::set(&mut doc, "AutomaticUpdates", "true");
+    assert!(Updates::new(&doc).automatic);
+    assert_eq!(prefs::get(&doc, "Other"), "kept");
 }
 
 fn heading(ui: &mut egui::Ui, text: &str) {

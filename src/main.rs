@@ -10,6 +10,8 @@ mod capture {
 mod clipboard;
 #[cfg(windows)]
 mod host;
+#[cfg(all(windows, feature = "distribution", target_arch = "x86_64"))]
+mod update;
 mod output;
 #[cfg(test)]
 mod prefs;

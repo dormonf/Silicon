@@ -46,6 +46,7 @@ pub struct Profile {
     pub clipboard: bool,
     pub clipboard_only: bool,
     pub sound: bool,
+    pub automatic_updates: bool,
     pub delay: u32,
     pub keys: Vec<String>,
     pub last: Rect,
@@ -61,6 +62,7 @@ impl Default for Profile {
             clipboard: true,
             clipboard_only: false,
             sound: false,
+            automatic_updates: true,
             delay: 3,
             keys: Vec::new(),
             last: Rect::default(),
@@ -122,6 +124,9 @@ impl Profile {
                             p.delay = item.parse::<u32>().unwrap_or(3).clamp(1, 60)
                         }
                         ("Preferences", "Pointer") => p.cursor = item == "true",
+                        ("Preferences", "AutomaticUpdates") => {
+                            p.automatic_updates = item != "false"
+                        }
                         ("Preferences", "ToClipboard") => p.clipboard = item != "false",
                         ("Preferences", "OnlyClipboard") => p.clipboard_only = item == "true",
                         ("Preferences", "Sound") => p.sound = item == "true",

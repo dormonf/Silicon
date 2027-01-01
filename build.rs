@@ -21,8 +21,20 @@ fn main() {
     if !std::path::Path::new("assets/Silicon.ico").exists() {
         panic!("Missing assets/Silicon.ico - run Icon.ps1 first");
     }
+    let version = format!("{}.0", env!("CARGO_PKG_VERSION"));
+    let include = output.parent().unwrap();
+    std::fs::write(
+        include.join("silicon_version.h"),
+        format!(
+            "#define SILICON_VERSION {}\n#define SILICON_VERSION_STRING \"{version}\"\n",
+            version.replace('.', ",")
+        ),
+    )
+    .expect("Write version header");
     let status = Command::new(rc)
         .arg("/nologo")
+        .arg("/i")
+        .arg(include)
         .arg("/fo")
         .arg(&output)
         .arg("Silicon.rc")

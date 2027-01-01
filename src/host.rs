@@ -98,7 +98,7 @@ fn signal(action: &str) -> bool {
         !h.0.is_null() && SetEvent(h.0) != 0
     }
 }
-fn flag(name: &str) -> bool {
+pub(crate) fn flag(name: &str) -> bool {
     let name = wide(&format!(r"Local\Silicon.Studio.1.{name}"));
     unsafe {
         let h = Handle(OpenEventW(0x0010_0000, 0, name.as_ptr()));
@@ -298,6 +298,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
     }
 }
 struct Service {
+    #[cfg(all(feature = "distribution", target_arch = "x86_64"))]
+    updates: crate::update::Updates,
     window: HWND,
     icon: HICON,
     dir: PathBuf,
@@ -500,9 +502,21 @@ impl Service {
                     self.bind()?;
                 }
                 RELOAD => {
+                    #[cfg(all(feature = "distribution", target_arch = "x86_64"))]
+                    self.updates.reload(&self.dir);
                     self.paused = false;
                     KillTimer(self.window, 2);
                     self.bind()?;
+                }
+                #[cfg(all(feature = "distribution", target_arch = "x86_64"))]
+                n if n == WM_APP + 67 || (n == WM_TIMER && msg.wParam == 4) => {
+                    if self
+                        .updates
+                        .tick(&self.dir, n == WM_APP + 67, self.paused || self.busy)
+                    {
+                        self.paused = true;
+                        PostQuitMessage(0);
+                    }
                 }
                 n if n != 0 && n == taskbar => self.refresh_tray(),
                 _ => {
@@ -554,6 +568,10 @@ fn visibility(pid: u32) -> i32 {
     }
 }
 pub fn main() {
+    #[cfg(all(feature = "distribution", target_arch = "x86_64"))]
+    if std::env::args().nth(1).as_deref() == Some("--apply-update") {
+        return crate::update::apply();
+    }
     if std::env::args().nth(1).as_deref() == Some("--check-visible") {
         let status = std::env::args()
             .nth(2)
@@ -654,6 +672,8 @@ fn start() -> Result<(), String> {
         }
         let (tx, rx) = mpsc::channel();
         let mut app = Service {
+            #[cfg(all(feature = "distribution", target_arch = "x86_64"))]
+            updates: crate::update::Updates::new(&dir),
             window,
             icon,
             dir,
@@ -668,6 +688,8 @@ fn start() -> Result<(), String> {
         let taskbar = RegisterWindowMessageW(w!("TaskbarCreated"));
         TASKBAR.store(taskbar, Ordering::Relaxed);
         app.bind()?;
+        #[cfg(all(feature = "distribution", target_arch = "x86_64"))]
+        SetTimer(window, 4, 5000, None);
         if let Some(id) = launch {
             PostMessageW(window, RUN, id, 0);
         }
