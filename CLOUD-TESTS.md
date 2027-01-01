@@ -23,8 +23,14 @@ Set the workflow's `apps` input to select extra live applications. It defaults t
 | `code` | A fresh VS Code profile with generated files. Compare the text editor and Explorer sidebar to independently measured paint, including the first preview. |
 | `sheets` | Launch a generated worksheet in LibreOffice Calc and, when present, Excel desktop. Compare the filled cells and toolbar with the selections. Missing desktop Excel is logged separately. |
 | `webexcel` | Open Microsoft's public Financial Sample workbook in Excel for the web inside a clean Edge profile. Verify worksheet rows, page bounds and exclusion of browser controls. This tests the web viewport, not the native Excel grid. |
-| `discord` | Inspect Discord's startup window and signed-out desktop and web forms by control geometry. The browser check includes the Tab cycle. If the native client stays on the updater for over two minutes, the desktop form is marked skipped in the job summary. Any mismatch on an available form fails. No sign-in or typing. This does not cover private conversations or channels. |
+| `discord` | Complete Discord's normal first launch and require the actual desktop sign-in fields. Also check the web form and its Tab cycle. No sign-in or typing. Private conversations and channels are outside this test. |
+| `excel` | Require Microsoft-signed desktop Excel in viewer mode. Open a generated .xlsx, check the native XLMAIN window, compare filled cells with the selected grid and test the toolbar and Shift. Requires the Office agreement option below. |
+| `native` | Require both desktop Excel and the signed-out desktop Discord form. The checks fail if either desktop app is unavailable. |
 | `online` | Run both the Excel web and Discord checks. |
+
+The `excel` and `native` choices require an operator who accepts Microsoft's Office terms to explicitly enable `accept_office_terms` for that dispatch. Only these two choices can install Office. The workflow uses the [Office Deployment Tool](https://www.microsoft.com/en-us/download/details.aspx?id=49117) and [Microsoft's read-only viewer mode](https://learn.microsoft.com/en-us/microsoft-365-apps/licensing-activation/overview-viewer-mode). It launches Excel with a local file, observes the visible window and closes the disposable process. It does not use Office COM automation, enter credentials or edit a document in Excel. Neither the default run nor the Calc test accepts Office terms.
+
+In the broader `all` and `online` runs, an independently verified Discord startup window that never reaches sign-in can still produce an explicit skip. In targeted `discord` and `native` runs an unavailable form fails the job.
 
 The expanded job downloads the selected applications from their vendors and verifies Windows signatures before launching them. It uses no personal profile, uploads no screenshots and stores no installer on a developer machine. A failed download or missing reference geometry fails the relevant check. The job continues with the remaining apps to preserve diagnostics. VS Code and Discord are current stable builds, so check the recorded versions when comparing runs.
 

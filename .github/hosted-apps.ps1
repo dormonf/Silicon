@@ -1,5 +1,5 @@
 # Runs on an ephemeral desktop with a clean user profile. Never on a developer PC.
-param([Parameter(Mandatory)][ValidateSet('Code','Calc','Discord','WebExcel')] [string]$App)
+param([Parameter(Mandatory)][ValidateSet('Code','Calc','Excel','Discord','WebExcel')] [string]$App)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     $env:RUNNER_OS -ne 'Windows' -or $env:SILICON_HOSTED_UI -ne '1') {
@@ -53,6 +53,49 @@ switch ($App) {
         $setup = Start-Process msiexec.exe -ArgumentList @('/i',('"' + $installer + '"'),'/qn','/norestart','REGISTER_ALL_MSO_TYPES=0','CREATEDESKTOPLINK=0') -PassThru -Wait -WindowStyle Hidden
         if ($setup.ExitCode -notin 0,3010) { throw "LibreOffice installer failed $($setup.ExitCode)" }
         Set-SiliconApp SILICON_CALC_EXE (Join-Path $env:ProgramFiles 'LibreOffice\program\soffice.exe')
+    }
+    'Excel' {
+        # Never run as part of the default suite. Consent is per dispatch.
+        if ($env:SILICON_OFFICE_TERMS -ne 'true' -or $env:SILICON_REQUIRE_EXCEL -ne '1') {
+            throw 'Desktop Excel requires explicit acceptance of Office terms on this run'
+        }
+        $exe = Join-Path $env:ProgramFiles 'Microsoft Office\root\Office16\EXCEL.EXE'
+        if (Test-Path -LiteralPath $exe) { throw 'Expected a clean Office-free hosted image' }
+        # Only trust Microsoft-signed binaries from the Download Center.
+        $page = (Invoke-WebRequest -Uri 'https://www.microsoft.com/en-us/download/details.aspx?id=49117' -TimeoutSec 45).Content
+        $url = [regex]::Match($page,'https://download\.microsoft\.com/download/[a-zA-Z0-9/-]+/officedeploymenttool_[0-9-]+\.exe','IgnoreCase').Value
+        if (!$url) {throw 'Could not locate Office Deployment Tool on the Microsoft download page'}
+        Get-SiliconDownload $url "$work\odt.exe"
+        Confirm-SiliconSigner "$work\odt.exe" 'Microsoft Corporation'
+        $extract = Start-Process "$work\odt.exe" -ArgumentList @('/quiet',('/extract:"' + $work + '"')) -PassThru -Wait -WindowStyle Hidden
+        if ($extract.ExitCode) {throw "Office Deployment Tool unpack failed $($extract.ExitCode)"}
+        Confirm-SiliconSigner "$work\setup.exe" 'Microsoft Corporation'
+
+        # Microsoft 365 Apps for enterprise, read-only Viewer Mode. No
+        # account, product key, automation of Excel, or activation request.
+        $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Office\16.0\Common\Licensing'
+        New-Item -Path $key -Force | Out-Null
+        New-ItemProperty -Path $key -Name ViewerMode -PropertyType DWord -Value 1 -Force | Out-Null
+        @'
+<Configuration>
+  <Add OfficeClientEdition="64" Channel="Current">
+    <Product ID="O365ProPlusRetail">
+      <Language ID="en-us" />
+      <ExcludeApp ID="Access" /><ExcludeApp ID="Groove" /><ExcludeApp ID="Lync" />
+      <ExcludeApp ID="OneDrive" /><ExcludeApp ID="OneNote" /><ExcludeApp ID="Outlook" />
+      <ExcludeApp ID="OutlookForWindows" /><ExcludeApp ID="PowerPoint" />
+      <ExcludeApp ID="Publisher" /><ExcludeApp ID="Teams" /><ExcludeApp ID="Word" />
+    </Product>
+  </Add>
+  <Display Level="None" AcceptEULA="TRUE" />
+</Configuration>
+'@ | Set-Content -LiteralPath "$work\viewer.xml" -Encoding utf8
+        $setup = Start-Process "$work\setup.exe" -ArgumentList @('/configure',('"' + $work + '\viewer.xml"')) -WorkingDirectory $work -PassThru -WindowStyle Hidden
+        if (!$setup.WaitForExit(900000)) {throw 'Timed out installing Excel on hosted desktop'}
+        if ($setup.ExitCode -ne 0) {throw "Office setup failed $($setup.ExitCode)"}
+        if ((Get-ItemPropertyValue -Path $key -Name ViewerMode) -ne 1) {throw 'Viewer mode policy absent'}
+        Confirm-SiliconSigner $exe 'Microsoft Corporation'
+        Set-SiliconApp SILICON_EXCEL_EXE $exe
     }
     'Discord' {
         $file = "$work\DiscordSetup.exe"

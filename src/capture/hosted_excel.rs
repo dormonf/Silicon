@@ -3,6 +3,7 @@
 use super::{draw::View, gdi::Surface, regions::Hover, *};
 use std::{
     env, fs, io,
+    io::Write,
     os::windows::io::AsRawHandle,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -18,20 +19,68 @@ use windows_sys::Win32::{
     },
 };
 
-// Excel 2003 SpreadsheetML is a single XML document that both applications
-// support. Format enough cells to fill the desktop without CSV import prompts.
-fn workbook() -> String {
-    let row = format!("<Row>{}</Row>", r#"<Cell ss:StyleID="Fill"/>"#.repeat(80));
-    format!(
-        r##"<?xml version="1.0"?>
-<?mso-application progid="Excel.Sheet"?>
-<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
- xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
- <Styles><Style ss:ID="Fill"><Interior ss:Color="#1F76C9" ss:Pattern="Solid"/></Style></Styles>
- <Worksheet ss:Name="Silicon"><Table>{}</Table></Worksheet>
-</Workbook>"##,
-        row.repeat(160)
-    )
+// Generate a native .xlsx without starting Office, importing a legacy file
+// or using any user data. The solid fill is the independent visual reference.
+fn xlsx(file: &Path) -> zip::result::ZipResult<()> {
+    let mut zip = zip::ZipWriter::new(fs::File::create_new(file)?);
+    let files = [
+        (
+            "[Content_Types].xml",
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+        <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+        <Default Extension="xml" ContentType="application/xml"/>
+        <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+        <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+        <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>"#,
+        ),
+        (
+            "_rels/.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+        ),
+        (
+            "xl/workbook.xml",
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+        <sheets><sheet name="Silicon" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+        <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
+        ),
+        (
+            "xl/styles.xml",
+            r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+        <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>
+        <fill><patternFill patternType="solid"><fgColor rgb="FF1F76C9"/><bgColor indexed="64"/></patternFill></fill></fills>
+        <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+        <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+        <cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+        <xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFill="1"/></cellXfs>
+        <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#,
+        ),
+    ];
+    let opts = zip::write::SimpleFileOptions::default();
+    for (name, xml) in files {
+        zip.start_file(name, opts)?;
+        zip.write_all(xml.as_bytes())?;
+    }
+    zip.start_file("xl/worksheets/sheet1.xml", opts)?;
+    zip.write_all(br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#)?;
+    for row in 1..=160 {
+        write!(zip, r#"<row r="{row}">"#)?;
+        for prefix in ["", "A", "B"] {
+            for col in b'A'..=b'Z' {
+                write!(zip, r#"<c r="{prefix}{}{row}" s="1"/>"#, col as char)?;
+            }
+        }
+        zip.write_all(b"</row>")?;
+    }
+    zip.write_all(b"</sheetData></worksheet>")?;
+    zip.finish()?;
+    Ok(())
 }
 
 // soffice.exe launches the actual UI in soffice.bin. Include only windows
@@ -166,6 +215,14 @@ fn check(
             hover.poll(view);
         }
         let settled = hover.select(targets, frozen, view, false, false);
+        if window_class(root) == "XLMAIN" {
+            let whole = hover.select(targets, frozen, view, true, false);
+            if whole != (outer, "WINDOW") {
+                return Err(format!(
+                    "Shift on {case} selected {whole:?}, expected {outer:?}"
+                ));
+            }
+        }
         println!(
             "{case} point=({}, {}) dpi={dpi} child={} first={first:?} settled={settled:?} scrollable={} UIA={:?}",
             point.x, point.y, window_class(child), hover.scroll_target(settled.0), hover.uia_hits()
@@ -220,20 +277,40 @@ fn exercise(exe: &Path, dir: &Path, calc: bool, screen: Rect) -> Result<(), Stri
     } else {
         cmd.arg("/x"); // require a separate Excel instance
     }
-    let name = if calc { "calc.xml" } else { "excel.xml" };
+    let name = if calc { "calc.xlsx" } else { "silicon.xlsx" };
     let sheet = dir.join(name);
-    fs::write(&sheet, workbook()).map_err(|e| e.to_string())?;
+    xlsx(&sheet).map_err(|e| e.to_string())?;
     let job = Job::launch(cmd.arg(sheet)).map_err(|e| format!("launch failed: {e}"))?;
     let start = Instant::now();
     let mut last = "no visible window in the spreadsheet job".to_owned();
-    while start.elapsed() < Duration::from_secs(35) {
+    let timeout = if calc { 35 } else { 80 };
+    let mut previous = String::new();
+    while start.elapsed() < Duration::from_secs(timeout) {
         sleep(Duration::from_millis(350));
         let targets = Targets::collect(screen);
+        if !calc {
+            let windows = targets
+                .windows
+                .iter()
+                .filter(|(h, _)| job.owns(*h))
+                .map(|(h, r)| format!("{} {r:?}", window_class(*h)))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            if previous != windows {
+                println!("Excel desktop +{}s {windows}", start.elapsed().as_secs());
+                previous = windows;
+            }
+        }
         let Some((root, outer)) = targets
             .windows
             .iter()
             .copied()
-            .filter(|&(hwnd, r)| r.w >= 320 && r.h >= 240 && job.owns(hwnd))
+            .filter(|&(hwnd, r)| {
+                r.w >= 320
+                    && r.h >= 240
+                    && job.owns(hwnd)
+                    && (calc || window_class(hwnd) == "XLMAIN")
+            })
             .max_by_key(|(_, r)| r.w * r.h)
         else {
             continue;
@@ -250,7 +327,7 @@ fn exercise(exe: &Path, dir: &Path, calc: bool, screen: Rect) -> Result<(), Stri
             Err(error) => last = error,
         }
     }
-    Err(format!("timed out after 35s: {last}"))
+    Err(format!("timed out after {timeout}s: {last}"))
 }
 
 #[test]
@@ -279,11 +356,16 @@ fn spreadsheet_grid_and_toolbar() {
     fs::create_dir(&dir).unwrap();
     let mut failures = Vec::new();
     let mut passed = 0;
+    let require_excel = env::var("SILICON_REQUIRE_EXCEL").as_deref() == Ok("1");
     for (label, key, calc) in [
         ("Microsoft Excel", "SILICON_EXCEL_EXE", false),
         ("LibreOffice Calc", "SILICON_CALC_EXE", true),
     ] {
+        if require_excel && calc {
+            continue;
+        }
         let Some(exe) = env::var_os(key).filter(|v| !v.is_empty()) else {
+            assert!(!require_excel, "Desktop Excel is required");
             println!("SKIP {label}: unavailable ({key} unset)");
             continue;
         };

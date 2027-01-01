@@ -9,8 +9,12 @@ on:
       apps:
         description: Extra live Windows applications
         type: choice
-        options: [all, explorer, code, workspace, sheets, discord, webexcel, online, none]
+        options: [all, explorer, code, workspace, sheets, discord, excel, native, webexcel, online, none]
         default: all
+      accept_office_terms:
+        description: Accept Microsoft Office terms on this temporary Windows runner for excel or native
+        type: boolean
+        default: false
       platform:
         description: Systems to test
         type: choice
@@ -154,6 +158,16 @@ jobs:
         run: |
           & ./.github/hosted-apps.ps1 Calc
           cargo test --locked --bin Silicon capture::hosted_excel:: -- --ignored --test-threads=1 --nocapture
+      - name: Microsoft Excel desktop in read-only viewer mode
+        if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' && (inputs.apps == 'excel' || inputs.apps == 'native') }}
+        timeout-minutes: 20
+        env:
+          SILICON_HOSTED_UI: '1'
+          SILICON_OFFICE_TERMS: ${{ inputs.accept_office_terms }}
+          SILICON_REQUIRE_EXCEL: '1'
+        run: |
+          & ./.github/hosted-apps.ps1 Excel
+          cargo test --locked --bin Silicon capture::hosted_excel::spreadsheet_grid_and_toolbar -- --exact --ignored --test-threads=1 --nocapture
       - name: Microsoft Excel web public sample workbook
         if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' && (inputs.apps == 'all' || inputs.apps == 'webexcel' || inputs.apps == 'online') }}
         timeout-minutes: 4
@@ -171,7 +185,7 @@ jobs:
           cargo test --locked --bin Silicon capture::hosted_discord::signed_out_web -- --exact --ignored --test-threads=1 --nocapture
       - name: Discord desktop startup window
         id: discord
-        if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' && (inputs.apps == 'all' || inputs.apps == 'discord' || inputs.apps == 'online') }}
+        if: ${{ !cancelled() && inputs.desktop && steps.compile.outcome == 'success' && (inputs.apps == 'all' || inputs.apps == 'discord' || inputs.apps == 'native' || inputs.apps == 'online') }}
         timeout-minutes: 7
         env:
           SILICON_HOSTED_UI: '1'
@@ -206,7 +220,7 @@ jobs:
         if: ${{ !cancelled() && steps.discord.outcome == 'success' && steps.discord.outputs.form_ready != 'true' }}
         run: |
           if ('${{ steps.discord.outputs.form_ready }}' -ne 'false') { throw 'Missing Discord startup result' }
-          if ('${{ inputs.apps }}' -eq 'discord') { throw 'Targeted desktop check requires a live Discord sign-in form' }
+          if ('${{ inputs.apps }}' -in 'discord','native') { throw 'Targeted desktop check requires a live Discord sign-in form' }
           '### Discord desktop' >> $env:GITHUB_STEP_SUMMARY
           'Startup selection verified. **Desktop form skipped** because the client remained on the updater. Signed-in channels were not tested.' >> $env:GITHUB_STEP_SUMMARY
       - name: Windows regression checks
