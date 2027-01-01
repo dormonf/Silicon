@@ -33,8 +33,41 @@ unsafe extern "C" fn silicon_capture(mode: i32, destination: *const c_char) -> i
         Command::new("/usr/sbin/screencapture"),
     )
 }
-fn capture(mode: i32, path: &Path, mut command: Command) -> i32 {
+// The rectangle comes from Silicon's own selector, in points from the top left of the main display.
+#[no_mangle]
+unsafe extern "C" fn silicon_capture_area(
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    destination: *const c_char,
+) -> i32 {
+    let (Ok(name), Some(area)) = (
+        CStr::from_ptr(destination).to_str(),
+        area(x, y, width, height),
+    ) else {
+        return -1;
+    };
+    capture_with(
+        &[&area],
+        false,
+        Path::new(name),
+        Command::new("/usr/sbin/screencapture"),
+    )
+}
+fn area(x: f64, y: f64, width: f64, height: f64) -> Option<String> {
+    let valid = [x, y, width, height]
+        .iter()
+        .all(|v| v.is_finite() && v.abs() < 1e6)
+        && width >= 1.
+        && height >= 1.;
+    valid.then(|| format!("-R{x:.0},{y:.0},{width:.0},{height:.0}"))
+}
+fn capture(mode: i32, path: &Path, command: Command) -> i32 {
     let Some(args) = flags(mode) else { return -1 };
+    capture_with(args, mode != 2, path, command)
+}
+fn capture_with(args: &[&str], interactive: bool, path: &Path, mut command: Command) -> i32 {
     if !path.is_absolute() || path.exists() {
         return -1;
     }
@@ -48,7 +81,7 @@ fn capture(mode: i32, path: &Path, mut command: Command) -> i32 {
                 .status()
                 .map(|status| status.success())
         },
-        mode != 2,
+        interactive,
     )
 }
 
@@ -132,6 +165,26 @@ fn never_overwrite_existing_capture() {
     assert!(file.exists());
     std::fs::remove_file(&file).unwrap();
     assert_eq!(capture(0, &file, Command::new("/usr/bin/true")), 0);
+    assert!(!file.exists());
+}
+#[test]
+fn selected_area_is_checked_before_capture() {
+    assert_eq!(area(10., 20., 300., 40.).unwrap(), "-R10,20,300,40");
+    // Displays left of or above the main one have negative origins.
+    assert_eq!(area(-1440., -12., 8., 9.).unwrap(), "-R-1440,-12,8,9");
+    for bad in [
+        (0., 0., 0., 5.),
+        (0., 0., 5., -1.),
+        (f64::NAN, 0., 5., 5.),
+        (0., f64::INFINITY, 5., 5.),
+    ] {
+        assert!(area(bad.0, bad.1, bad.2, bad.3).is_none());
+    }
+    // A fixed area cannot be canceled, so a missing file is a failure.
+    let file = std::env::temp_dir().join(format!("silicon-area-{}.png", std::process::id()));
+    let run = |program| capture_with(&["-R0,0,5,5"], false, &file, Command::new(program));
+    assert_eq!(run("/usr/bin/false"), -4);
+    assert_eq!(run("/usr/bin/true"), -5);
     assert!(!file.exists());
 }
 #[test]

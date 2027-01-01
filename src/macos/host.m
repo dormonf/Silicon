@@ -1,9 +1,11 @@
 #import "recent.h"
+#import "region.h"
 #import "retention.h"
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
 extern bool silicon_expired(uint64_t, uint64_t, int64_t);
 extern int silicon_capture(int, const char *);
+extern int silicon_capture_area(double, double, double, double, const char *);
 static NSString *const keys = @"ASDFGHJKLQWERTYUIOPZXCVBNM";
 static const UInt32 codes[] = {0,  1,  2,  3,  5,  4,  38, 40, 37, 12, 13, 14, 15,
                                17, 16, 32, 34, 31, 35, 6,  7,  8,  9,  11, 45, 46};
@@ -14,7 +16,8 @@ static void message(NSString *text) {
     [a runModal];
 }
 @interface SiliconMenu : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTableViewDataSource,
-                                   NSTableViewDelegate> {
+                                   NSTableViewDelegate, NSCollectionViewDataSource,
+                                   NSCollectionViewDelegate> {
     EventHotKeyRef bindings[3];
 }
 @property NSStatusItem *item;
@@ -30,6 +33,12 @@ static void message(NSString *text) {
 @property NSWindow *library;
 @property LibraryTable *table;
 @property NSImage *icon;
+@property LibraryGrid *grid;
+@property NSScrollView *listScroll, *gridScroll;
+@property NSSegmentedControl *layout;
+@property NSTextField *hint;
+@property NSArray<NSButton *> *gridButtons;
+@property RegionPicker *picker;
 @property NSUInteger confirmation;
 @property NSUInteger historyRequest;
 @property NSArray<NSURL *> *files;
@@ -318,6 +327,8 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
 }
 // The clicked row, or the whole selection when the click landed inside it.
 - (NSArray<NSURL *> *)historyTargets {
+    if (!self.gridScroll.hidden)
+        return chosenFiles(self.grid, self.files);
     NSInteger row = self.table.clickedRow;
     NSIndexSet *rows = self.table.selectedRowIndexes;
     if (row >= 0 && ![rows containsIndex:row])
@@ -464,7 +475,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     alert.messageText = @"Welcome to Silicon";
     alert.informativeText =
         @"Look for the camera in your menu bar. Here’s how to get your first screenshot.";
-    NSView *guide = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 365, 296)];
+    NSView *guide = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 365, 438)];
     NSArray *icons = @[ @"viewfinder", @"doc.on.clipboard", @"cursorarrow.motionlines", @"folder" ];
     NSArray *titles =
         @[ @"Capture a region", @"Paste or drag", @"Edit in Studio", @"Save screenshots in" ];
@@ -477,7 +488,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         self.folder.stringByAbbreviatingWithTildeInPath
     ];
     for (int i = 0; i < 4; i++) {
-        CGFloat y = 273 - i * 79;
+        CGFloat y = 415 - i * 79;
         NSImageView *icon =
             [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:icons[i]
                                                       accessibilityDescription:nil]];
@@ -495,10 +506,56 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
             line.toolTip = self.folder;
         }
     }
+    caption(guide, @"Choose your region style", NSMakeRect(34, 125, 326, 20), 14, YES);
+    NSView *styles = [self styleCards];
+    styles.frameOrigin = NSMakePoint(31, 8);
+    [guide addSubview:styles];
     alert.accessoryView = guide;
     [alert addButtonWithTitle:@"Use This Folder"];
     [alert addButtonWithTitle:@"Choose Folder…"];
     return alert;
+}
+- (BOOL)siliconStyle {
+    return [[self.preferences stringForKey:@"RegionStyle"] isEqual:@"silicon"];
+}
+// Two pictures that behave like radio buttons. The choice applies immediately.
+- (NSView *)styleCards {
+    NSView *row = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 328, 104)];
+    for (int i = 0; i < 2; i++) {
+        StyleCard *card = [[StyleCard alloc] initWithFrame:NSMakeRect(i * 170, 0, 154, 102)];
+        [card setButtonType:NSButtonTypeRadio];
+        card.image = stylePreview(i);
+        card.title = i ? @"Silicon" : @"macOS";
+        card.tag = i;
+        card.target = self;
+        card.action = @selector(pickStyle:);
+        card.state = self.siliconStyle == i;
+        card.accessibilityLabel = i ? @"Silicon region style" : @"macOS region style";
+        [row addSubview:card];
+    }
+    return row;
+}
+- (void)pickStyle:(StyleCard *)card {
+    [self.preferences setObject:card.tag ? @"silicon" : @"system" forKey:@"RegionStyle"];
+    for (StyleCard *other in card.superview.subviews)
+        other.state = other == card;
+}
+- (void)regionStyle:(id)sender {
+    NSString *before = [self.preferences stringForKey:@"RegionStyle"];
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Region style";
+    alert.informativeText = @"Choose how Capture Region looks. Silicon dims the screen and shows "
+                            @"the size in orange. Press Space in the macOS style to pick a window.";
+    alert.accessoryView = [self styleCards];
+    [alert addButtonWithTitle:@"Done"];
+    [alert addButtonWithTitle:@"Cancel"];
+    [NSApp activateIgnoringOtherApps:YES];
+    if ([alert runModal] == NSAlertFirstButtonReturn)
+        return;
+    if (before)
+        [self.preferences setObject:before forKey:@"RegionStyle"];
+    else
+        [self.preferences removeObjectForKey:@"RegionStyle"];
 }
 - (void)welcome {
     NSAlert *alert = [self guide];
@@ -736,6 +793,8 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     }
     self.library.title = settings ? @"Silicon — Settings" : @"Silicon — History";
     self.table = nil;
+    self.grid = nil;
+    self.listScroll = self.gridScroll = nil;
     self.files = nil;
     NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 714, 474)];
     self.library.contentView = root;
@@ -758,7 +817,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         NSInteger days = [self.preferences integerForKey:@"KeepDays"];
         NSArray *titles = @[
             @"Screenshot folder", @"Capture shortcuts", @"Automatic cleanup", @"Screen recording",
-            @"Getting started"
+            @"Getting started", @"Region style"
         ];
         NSArray *details = @[
             self.folder.stringByAbbreviatingWithTildeInPath,
@@ -766,12 +825,17 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
             days ? [NSString stringWithFormat:@"Move to Trash after %ld days", (long)days]
                  : @"Keep forever",
             CGPreflightScreenCaptureAccess() ? @"Allowed" : @"Access required to capture",
-            @"Learn how to capture, edit and share"
+            @"Learn how to capture, edit and share",
+            self.siliconStyle ? @"Silicon" : @"macOS"
         ];
-        NSArray *buttons =
-            @[ @"Choose Folder…", @"Shortcuts…", @"Cleanup…", @"Check Access…", @"Show Guide" ];
-        for (int i = 0; i < 5; i++) {
-            CGFloat y = 349 - i * 76;
+        NSArray *buttons = @[
+            @"Choose Folder…", @"Shortcuts…", @"Cleanup…", @"Check Access…", @"Show Guide",
+            @"Choose Style…"
+        ];
+        NSArray *order = @[ @0, @1, @5, @2, @3, @4 ];
+        for (NSUInteger slot = 0; slot < order.count; slot++) {
+            int i = [order[slot] intValue];
+            CGFloat y = 349 - slot * 64.0;
             caption(root, titles[i], NSMakeRect(188, y + 17, 330, 22), 15, YES);
             caption(root, details[i], NSMakeRect(188, y - 6, i ? 330 : 300, 21), 13, NO).toolTip =
                 details[i];
@@ -787,8 +851,15 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         open.toolTip = open.accessibilityLabel = @"Open in Finder";
         [root addSubview:open];
     } else {
-        caption(root, @"Double-click to edit or drag files to another app.",
-                NSMakeRect(188, 390, 380, 22), 13, NO);
+        self.hint = caption(root, @"", NSMakeRect(188, 390, 300, 22), 13, NO);
+        self.layout = layoutSwitch(self, @selector(switchLayout:), @"List", @"list.bullet");
+        self.layout.frame = NSMakeRect(606, 421, 86, 28);
+        [root addSubview:self.layout];
+        NSButton *all = actionButton(root, @"Select All", NSMakeRect(378, 388, 108, 32), self,
+                                     @selector(selectPictures:));
+        NSButton *trash = actionButton(root, @"Delete", NSMakeRect(494, 388, 78, 32), self,
+                                       @selector(removeHistory:));
+        self.gridButtons = @[ all, trash ];
         actionButton(root, @"Open Studio", NSMakeRect(580, 388, 112, 32), self, @selector(browse:));
         LibraryTable *table = [LibraryTable new];
         table.allowsMultipleSelection = YES;
@@ -822,13 +893,88 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         scroll.documentView = table;
         scroll.hasVerticalScroller = YES;
         [root addSubview:scroll];
+        self.listScroll = scroll;
+        self.grid = libraryGrid(self, @selector(openPicture:), 148, 32);
+        self.grid.menu = menu;
+        self.grid.onSelect = ^{
+          [owner updateHint];
+        };
+        self.grid.onDelete = ^{
+          [owner removeFiles:chosenFiles(owner.grid, owner.files)];
+        };
+        // Keep the blank margins inside the collection view for rubber-band selection.
+        self.gridScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(160, 0, 554, 388)];
+        self.gridScroll.documentView = self.grid;
+        self.gridScroll.hasVerticalScroller = YES;
+        self.gridScroll.drawsBackground = NO;
+        [root addSubview:self.gridScroll];
+        [self showGrid:[self.preferences boolForKey:@"HistoryGrid"]];
         [self reloadHistory];
     }
     [self watchLibrary];
     [self presentLibrary];
 }
+- (void)showGrid:(BOOL)grid {
+    self.layout.selectedSegment = grid;
+    self.listScroll.hidden = grid;
+    self.gridScroll.hidden = !grid;
+    for (NSButton *button in self.gridButtons)
+        button.hidden = !grid;
+    [self updateHint];
+    [self.library makeFirstResponder:grid ? self.grid : self.table];
+}
+- (void)updateHint {
+    BOOL grid = !self.gridScroll.hidden;
+    NSUInteger picked = self.grid.selectionIndexPaths.count;
+    NSRect frame = self.hint.frame;
+    frame.size.width = grid ? 186 : 380;
+    self.hint.frame = frame;
+    self.hint.stringValue =
+        !grid    ? @"Double-click to edit or drag files to another app."
+        : picked ? [NSString stringWithFormat:@"%lu of %lu selected", picked, self.files.count]
+                 : @"Select to drag or delete.";
+    [self.grid updateSelectionButton:self.gridButtons.firstObject];
+    self.gridButtons.lastObject.enabled = picked > 0;
+}
+- (void)switchLayout:(NSSegmentedControl *)control {
+    BOOL grid = control.selectedSegment == 1;
+    [self.preferences setBool:grid forKey:@"HistoryGrid"];
+    [self showGrid:grid];
+}
+- (void)selectPictures:(id)sender {
+    [self.grid toggleSelection:sender];
+}
+- (NSInteger)collectionView:(NSCollectionView *)view numberOfItemsInSection:(NSInteger)section {
+    return self.files.count;
+}
+- (NSCollectionViewItem *)collectionView:(NSCollectionView *)view
+     itemForRepresentedObjectAtIndexPath:(NSIndexPath *)path {
+    return gridItem(view, path, self.files[path.item]);
+}
+- (void)collectionView:(NSCollectionView *)view
+    didSelectItemsAtIndexPaths:(NSSet<NSIndexPath *> *)paths {
+    [self updateHint];
+}
+- (void)collectionView:(NSCollectionView *)view
+    didDeselectItemsAtIndexPaths:(NSSet<NSIndexPath *> *)paths {
+    [self updateHint];
+}
+- (id<NSPasteboardWriting>)collectionView:(NSCollectionView *)view
+           pasteboardWriterForItemAtIndexPath:(NSIndexPath *)path {
+    return self.files[path.item];
+}
+- (void)openPicture:(NSGestureRecognizer *)click {
+    NSIndexPath *path = [self.grid indexPathForItemAtPoint:[click locationInView:self.grid]];
+    if (path)
+        [self openStudio:self.files[path.item]];
+}
 - (void)windowWillClose:(NSNotification *)notification {
     if (notification.object == self.library) {
+        self.grid = nil;
+        self.listScroll = self.gridScroll = nil;
+        self.layout = nil;
+        self.hint = nil;
+        self.gridButtons = nil;
         self.table = nil;
         self.files = nil;
         self.library = nil;
@@ -850,6 +996,9 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     case 3:
         [self permission:sender];
         return;
+    case 5:
+        [self regionStyle:sender];
+        break;
     case 4:
         [self welcome];
         break;
@@ -868,8 +1017,11 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
       dispatch_async(dispatch_get_main_queue(), ^{
         if (table != self.table || request != self.historyRequest)
             return;
+        NSArray *chosen = chosenFiles(self.grid, self.files);
         self.files = files;
         [table reloadData];
+        reloadGrid(self.grid, files, chosen);
+        [self updateHint];
         self.library.title = error         ? @"Silicon — Folder unavailable"
                              : files.count ? @"Silicon — History"
                                            : @"Silicon — No screenshots yet";
@@ -979,6 +1131,11 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     [self capture:item.tag];
 }
 - (void)capture:(NSInteger)mode {
+    // Any capture shortcut backs out of an open selector.
+    if (self.picker) {
+        [self.picker cancel];
+        return;
+    }
     if (self.busy || NSApp.modalWindow)
         return;
     self.busy = YES;
@@ -1000,35 +1157,52 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
           self.busy = NO;
           return;
       }
-      NSString *path =
-          freshFile([NSURL fileURLWithPath:self.folder isDirectory:YES], NSDate.date).path;
-      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        int result = silicon_capture((int)mode, path.fileSystemRepresentation);
+      if (mode == 0 && self.siliconStyle) {
+          self.picker = [RegionPicker new];
+          [self.picker beginOn:NSScreen.screens
+                          done:^(CGRect area) {
+                            self.picker = nil;
+                            if (CGRectIsNull(area))
+                                self.busy = NO;
+                            else
+                                [self take:mode area:area];
+                          }];
+      } else
+          [self take:mode area:CGRectNull];
+    });
+}
+- (void)take:(NSInteger)mode area:(CGRect)area {
+    NSString *path =
+        freshFile([NSURL fileURLWithPath:self.folder isDirectory:YES], NSDate.date).path;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      int result = CGRectIsNull(area)
+                       ? silicon_capture((int)mode, path.fileSystemRepresentation)
+                       : silicon_capture_area(area.origin.x, area.origin.y, area.size.width,
+                                              area.size.height, path.fileSystemRepresentation);
+      if (result == 1)
+          markCapture([NSURL fileURLWithPath:path]);
+      NSData *png = result == 1 ? [NSData dataWithContentsOfFile:path] : nil;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        self.busy = NO;
+        if (self.panel)
+            [self loadRecents];
         if (result == 1)
-            markCapture([NSURL fileURLWithPath:path]);
-        NSData *png = result == 1 ? [NSData dataWithContentsOfFile:path] : nil;
-        dispatch_async(dispatch_get_main_queue(), ^{
-          self.busy = NO;
-          if (self.panel)
-              [self loadRecents];
-          if (result == 1)
-              [self confirmCapture:mode];
-          if (png) {
-              NSPasteboard *pb = NSPasteboard.generalPasteboard;
-              [pb clearContents];
-              if (![pb setData:png forType:NSPasteboardTypePNG])
-                  message(@"The PNG was saved, but copying to the clipboard failed.");
-          } else if (result == -2)
-              message(@"Could not save the screenshot. Choose a writable folder with free space.");
-          else if (result == -3)
-              message(@"Could not launch the macOS screenshot tool.");
-          else if (result == -5)
-              message(@"The macOS screenshot tool did not produce a readable PNG.");
-          else if (result == 1)
-              message(@"The screenshot was saved, but Silicon could not read it for copying.");
-          else if (result != 0)
-              message(@"macOS could not complete this capture. Try selecting the region again.");
-        });
+            [self confirmCapture:mode];
+        if (png) {
+            NSPasteboard *pb = NSPasteboard.generalPasteboard;
+            [pb clearContents];
+            if (![pb setData:png forType:NSPasteboardTypePNG])
+                message(@"The PNG was saved, but copying to the clipboard failed.");
+        } else if (result == -2)
+            message(@"Could not save the screenshot. Choose a writable folder with free space.");
+        else if (result == -3)
+            message(@"Could not launch the macOS screenshot tool.");
+        else if (result == -5)
+            message(@"The macOS screenshot tool did not produce a readable PNG.");
+        else if (result == 1)
+            message(@"The screenshot was saved, but Silicon could not read it for copying.");
+        else if (result != 0)
+            message(@"macOS could not complete this capture. Try selecting the region again.");
       });
     });
 }

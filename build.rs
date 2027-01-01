@@ -9,6 +9,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/macos/retention.h");
         println!("cargo:rerun-if-changed=src/macos/library.h");
         println!("cargo:rerun-if-changed=src/macos/recent.h");
+        println!("cargo:rerun-if-changed=src/macos/region.h");
         for (binary, source) in [("Silicon", "host"), ("SiliconStudio", "studio")] {
             let file = format!("src/macos/{source}.m");
             let object = out.join(format!("{source}.o"));
@@ -31,7 +32,7 @@ fn main() {
                 .success());
             println!("cargo:rustc-link-arg-bin={binary}={}", object.display());
         }
-        for framework in ["Cocoa", "Carbon", "ImageIO", "CoreGraphics"] {
+        for framework in ["Cocoa", "Carbon", "ImageIO", "CoreGraphics", "QuartzCore"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
         println!("cargo:rustc-link-lib=objc");

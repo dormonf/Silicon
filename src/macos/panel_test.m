@@ -3,6 +3,7 @@
 #include <assert.h>
 bool silicon_expired(uint64_t modified, uint64_t now, int64_t days) { abort(); }
 int silicon_capture(int mode, const char *path) { abort(); }
+int silicon_capture_area(double x, double y, double w, double h, const char *path) { abort(); }
 @interface PanelFixture : SiliconMenu
 @property NSURL *opened;
 @property NSInteger mode, flashes, prompts;
@@ -82,7 +83,7 @@ int main(void) {
         }
         app.actions = @[ @"Capture Region", @"Capture Window", @"Capture Main Display" ];
         NSAlert *guide = [app guide];
-        assert(guide.buttons.count == 2 && guide.accessoryView.subviews.count == 12);
+        assert(guide.buttons.count == 2 && guide.accessoryView.subviews.count == 14);
         [app togglePanel:nil];
         waitFor(^BOOL {
           return app.strip.subviews.count == 3;
@@ -161,6 +162,86 @@ int main(void) {
         [app history:nil];
         assert(app.library == library && app.table);
         [app.library close];
+        // The region style defaults to macOS and changes with the picture that was clicked.
+        [app.preferences removeObjectForKey:@"RegionStyle"];
+        assert(!app.siliconStyle);
+        NSArray<StyleCard *> *cards = [app styleCards].subviews;
+        assert(cards[0].state == NSControlStateValueOn && !cards[1].state);
+        [app pickStyle:cards[1]];
+        assert(app.siliconStyle && !cards[0].state && cards[1].state);
+        [app.preferences removeObjectForKey:@"RegionStyle"];
+        // A display to the left of and above the main one has negative coordinates.
+        NSRect mainScreen = NSMakeRect(0, 0, 1000, 800), other = NSMakeRect(-600, 500, 600, 400);
+        assert(CGRectEqualToRect(globalRect(NSMakeRect(10, 20, 30, 40), mainScreen, 800),
+                                 CGRectMake(10, 20, 30, 40)));
+        assert(CGRectEqualToRect(globalRect(NSMakeRect(10, 20, 30, 40), other, 800),
+                                 CGRectMake(-590, -80, 30, 40)));
+        assert(NSEqualRects(dragRect(NSMakePoint(50.6, 60), NSMakePoint(-20, 20.2),
+                                     NSMakeRect(0, 0, 100, 100)),
+                            NSMakeRect(0, 20, 51, 40)));
+        // Drag, stray click, Escape and right-click in an offscreen selector.
+        NSWindow *stage = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                                      styleMask:NSWindowStyleMaskBorderless
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:YES];
+        stage.releasedWhenClosed = NO;
+        RegionView *region = [[RegionView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+        stage.contentView = region;
+        __block int finished = 0;
+        __block NSRect result = NSZeroRect;
+        region.finish = ^(RegionView *view, NSRect r) {
+          finished++;
+          result = r;
+        };
+        NSEvent * (^mouse)(NSEventType, double, double) =
+            ^NSEvent *(NSEventType type, double x, double y) {
+              return [NSEvent mouseEventWithType:type
+                                        location:[region convertPoint:NSMakePoint(x, y) toView:nil]
+                                   modifierFlags:0
+                                       timestamp:0
+                                    windowNumber:stage.windowNumber
+                                         context:nil
+                                     eventNumber:0
+                                      clickCount:1
+                                        pressure:1];
+            };
+        [region mouseDown:mouse(NSEventTypeLeftMouseDown, 40, 40)];
+        [region mouseUp:mouse(NSEventTypeLeftMouseUp, 41, 41)];
+        assert(!finished);
+        [region mouseDown:mouse(NSEventTypeLeftMouseDown, 200, 150)];
+        [region mouseDragged:mouse(NSEventTypeLeftMouseDragged, 90, 60)];
+        assert(region.border.path && !region.badge.hidden);
+        [region mouseUp:mouse(NSEventTypeLeftMouseUp, 80, 50)];
+        assert(finished == 1 && NSEqualRects(result, NSMakeRect(80, 50, 120, 100)));
+        [region keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown
+                                                location:NSZeroPoint
+                                           modifierFlags:0
+                                               timestamp:0
+                                            windowNumber:stage.windowNumber
+                                                 context:nil
+                                              characters:@"\x1b"
+                             charactersIgnoringModifiers:@"\x1b"
+                                               isARepeat:NO
+                                                 keyCode:53]];
+        assert(finished == 2 && NSIsEmptyRect(result));
+        [region rightMouseDown:mouse(NSEventTypeRightMouseDown, 5, 5)];
+        assert(finished == 3 && NSIsEmptyRect(result));
+        // The picker reports once, even if it is canceled while the overlay is leaving.
+        RegionPicker *picker = [RegionPicker new];
+        __block int reports = 0;
+        __block CGRect area = CGRectNull;
+        [picker beginOn:@[]
+                   done:^(CGRect r) {
+                     reports++;
+                     area = r;
+                   }];
+        [picker end:CGRectMake(1, 2, 30, 40)];
+        [picker cancel];
+        waitFor(^BOOL {
+          return reports > 0;
+        });
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]];
+        assert(reports == 1 && CGRectEqualToRect(area, CGRectMake(1, 2, 30, 40)));
         // Simulate reinstalling into an existing folder without a Silicon index.
         NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
         NSData *jpg = [bitmap representationUsingType:NSBitmapImageFileTypeJPEG properties:@{}];
@@ -309,6 +390,59 @@ int main(void) {
         waitFor(^BOOL {
           return fresh.files.count == total - 4;
         });
+        // The grid keeps its selection across a reload and deletes it together.
+        fresh.agree = NO;
+        [fresh showGrid:YES];
+        [fresh.library.contentView layoutSubtreeIfNeeded];
+        // These points used to hit the window background outside the scroll view.
+        NSView *content = fresh.library.contentView;
+        for (NSValue *value in @[ [NSValue valueWithPoint:NSMakePoint(174, 200)],
+                                  [NSValue valueWithPoint:NSMakePoint(694, 200)],
+                                  [NSValue valueWithPoint:NSMakePoint(400, 382)] ]) {
+            NSPoint point = value.pointValue;
+            assert([content hitTest:point] == fresh.grid);
+            assert(![fresh.grid indexPathForItemAtPoint:[fresh.grid convertPoint:point fromView:content]]);
+        }
+        NSUInteger shown = fresh.files.count;
+        assert([fresh.grid numberOfItemsInSection:0] == shown);
+        assert(!fresh.gridButtons.lastObject.enabled && !fresh.historyTargets.count);
+        NSIndexPath *second = [NSIndexPath indexPathForItem:1 inSection:0],
+                    *fourth = [NSIndexPath indexPathForItem:3 inSection:0];
+        fresh.grid.selectionIndexPaths = [NSSet setWithObjects:second, fourth, nil];
+        NSArray<NSURL *> *pictures = fresh.historyTargets;
+        assert(pictures.count == 2 && [pictures[0] isEqual:fresh.files[1]]);
+        assert([(NSURL *)[fresh collectionView:fresh.grid
+            pasteboardWriterForItemAtIndexPath:fourth] isEqual:fresh.files[3]]);
+        NSArray *listed = fresh.files;
+        [fresh reloadHistory];
+        waitFor(^BOOL {
+          return fresh.files != listed;
+        });
+        assert([fresh.historyTargets isEqual:pictures]);
+        fresh.grid.onDelete();
+        assert(fresh.files.count == shown);
+        fresh.agree = YES;
+        fresh.grid.onDelete();
+        waitFor(^BOOL {
+          return fresh.files.count == shown - 2;
+        });
+        assert(![fm fileExistsAtPath:pictures[1].path]);
+        NSButton *all = fresh.gridButtons.firstObject;
+        assert([all.title isEqual:@"Select All"]);
+        [all performClick:nil];
+        assert(fresh.historyTargets.count == shown - 2 && fresh.gridButtons.lastObject.enabled);
+        assert([all.title isEqual:@"Deselect All"]);
+        [fresh.grid selectAll:nil];
+        assert(fresh.historyTargets.count == shown - 2);
+        [all performClick:nil];
+        assert(!fresh.historyTargets.count && !fresh.gridButtons.lastObject.enabled);
+        assert([all.title isEqual:@"Select All"]);
+        // A selection made directly in the grid should also flip the button.
+        fresh.grid.selectionIndexes = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, shown - 2)];
+        [fresh collectionView:fresh.grid didSelectItemsAtIndexPaths:fresh.grid.selectionIndexPaths];
+        assert([all.title isEqual:@"Deselect All"]);
+        [all performClick:nil];
+        [fresh showGrid:NO];
         // Delete All: cancel, failure, then everything except pinned shots and subfolders.
         NSURL *pinnedShot = [root URLByAppendingPathComponent:@"Pinned.png"];
         assert([png writeToURL:pinnedShot atomically:NO]);

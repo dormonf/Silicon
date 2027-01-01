@@ -1,5 +1,40 @@
 #import <Cocoa/Cocoa.h>
 #import <ImageIO/ImageIO.h>
+// ImageIO's PNG thumbnails leave several megabytes of scattered buffers behind. Drawing the
+// picture once at a small size does not. Rotated, damaged or very large files return NULL.
+static CGImageRef smallPNG(CGImageSourceRef src, CGFloat side) {
+    CFStringRef type = CGImageSourceGetType(src);
+    if (!type || !CFEqual(type, CFSTR("public.png")))
+        return NULL;
+    NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL));
+    NSNumber *turned = info[(id)kCGImagePropertyOrientation];
+    double w = [info[(id)kCGImagePropertyPixelWidth] doubleValue],
+           h = [info[(id)kCGImagePropertyPixelHeight] doubleValue],
+           depth = [info[(id)kCGImagePropertyDepth] doubleValue];
+    if ((turned && turned.intValue != 1) || w < 1 || h < 1 || w * h * depth / 2 > 96e6)
+        return NULL;
+    CGImageRef full = CGImageSourceCreateImageAtIndex(
+        src, 0, (__bridge CFDictionaryRef) @{(id)kCGImageSourceShouldCache : @NO});
+    if (!full)
+        return NULL;
+    double scale = MIN(1, side / MAX(w, h));
+    CGRect r = CGRectMake(0, 0, MAX(1, round(w * scale)), MAX(1, round(h * scale)));
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef c = CGBitmapContextCreate(NULL, r.size.width, r.size.height, 8, 0, space,
+                                           (CGBitmapInfo)kCGImageAlphaPremultipliedFirst |
+                                               kCGBitmapByteOrder32Host);
+    CGColorSpaceRelease(space);
+    CGImageRef image = NULL;
+    if (c) {
+        CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
+        CGContextDrawImage(c, r, full);
+        if (CGImageSourceGetStatusAtIndex(src, 0) == kCGImageStatusComplete)
+            image = CGBitmapContextCreateImage(c);
+        CGContextRelease(c);
+    }
+    CGImageRelease(full);
+    return image;
+}
 static NSImage *thumbnail(NSURL *url) {
     CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
     if (!src)
@@ -10,8 +45,10 @@ static NSImage *thumbnail(NSURL *url) {
         (id)kCGImageSourceShouldCacheImmediately : @YES,
         (id)kCGImageSourceThumbnailMaxPixelSize : @320
     };
-    CGImageRef image = CGImageSourceCreateThumbnailAtIndex(
-        src, CGImageSourceGetPrimaryImageIndex(src), (__bridge CFDictionaryRef)options);
+    CGImageRef image = smallPNG(src, 320);
+    if (!image)
+        image = CGImageSourceCreateThumbnailAtIndex(src, CGImageSourceGetPrimaryImageIndex(src),
+                                                    (__bridge CFDictionaryRef)options);
     CFRelease(src);
     if (!image)
         return nil;
@@ -31,7 +68,7 @@ static NSCache<NSString *, NSImage *> *thumbnailCache(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
       cache = [NSCache new];
-      cache.totalCostLimit = 12 << 20;
+      cache.totalCostLimit = 4 << 20;
     });
     return cache;
 }
@@ -124,3 +161,152 @@ static inline BOOL isDeleteKey(NSEvent *event) {
         [super keyDown:event];
 }
 @end
+// Pictures only. The file name is available to assistive technology.
+@interface GridItem : NSCollectionViewItem
+@end
+@implementation GridItem
+- (void)loadView {
+    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 160, 160)];
+    box.wantsLayer = YES;
+    box.layer.cornerRadius = 8;
+    ThumbnailView *picture =
+        [[ThumbnailView alloc] initWithFrame:NSInsetRect(box.bounds, 8, 8)];
+    picture.imageScaling = NSImageScaleProportionallyUpOrDown;
+    picture.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [picture unregisterDraggedTypes];
+    [box addSubview:picture];
+    self.imageView = picture;
+    self.view = box;
+    [self highlight];
+}
+- (void)setSelected:(BOOL)selected {
+    [super setSelected:selected];
+    [self highlight];
+}
+- (void)highlight {
+    self.view.layer.borderWidth = self.selected ? 3 : 0;
+    self.view.layer.borderColor = NSColor.controlAccentColor.CGColor;
+    self.view.layer.backgroundColor =
+        [NSColor.labelColor colorWithAlphaComponent:self.selected ? .14 : .05].CGColor;
+}
+@end
+@interface LibraryGrid : NSCollectionView
+- (void)updateSelectionButton:(NSButton *)button;
+- (void)toggleSelection:(id)sender;
+@property(copy) void (^onDelete)(void);
+@property(copy) void (^onSelect)(void);
+@end
+@implementation LibraryGrid
+- (BOOL)allSelected {
+    NSUInteger selected = self.selectionIndexPaths.count;
+    return selected && selected == [self numberOfItemsInSection:0];
+}
+- (void)updateSelectionButton:(NSButton *)button {
+    button.enabled = [self numberOfItemsInSection:0] > 0;
+    button.title = self.allSelected ? @"Deselect All" : @"Select All";
+}
+// Only the button toggles. Repeated Command-A should keep everything selected.
+- (void)toggleSelection:(id)sender {
+    if (!self.allSelected) {
+        [self selectAll:sender];
+        return;
+    }
+    [self deselectAll:sender];
+    if (self.onSelect)
+        self.onSelect();
+}
+// Neither app has an Edit menu to supply Select All.
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if (self.window.firstResponder == self &&
+        (event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) ==
+            NSEventModifierFlagCommand &&
+        [event.charactersIgnoringModifiers isEqual:@"a"]) {
+        [self selectAll:nil];
+        return YES;
+    }
+    return [super performKeyEquivalent:event];
+}
+- (void)selectAll:(id)sender {
+    [super selectAll:sender];
+    if (self.onSelect)
+        self.onSelect();
+}
+// A context menu acts on the picture under the pointer, or on the selection it belongs to.
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+    NSIndexPath *path =
+        [self indexPathForItemAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+    if (!self.menu || !path)
+        return nil;
+    if (![self.selectionIndexPaths containsObject:path]) {
+        self.selectionIndexPaths = [NSSet setWithObject:path];
+        if (self.onSelect)
+            self.onSelect();
+    }
+    return self.menu;
+}
+- (void)keyDown:(NSEvent *)event {
+    if (isDeleteKey(event))
+        self.onDelete();
+    else
+        [super keyDown:event];
+}
+@end
+static inline LibraryGrid *libraryGrid(id owner, SEL open, CGFloat side, CGFloat margin) {
+    NSCollectionViewFlowLayout *flow = [NSCollectionViewFlowLayout new];
+    flow.itemSize = NSMakeSize(side, side);
+    flow.minimumInteritemSpacing = flow.minimumLineSpacing = 12;
+    flow.sectionInset = NSEdgeInsetsMake(20, margin, 22, margin);
+    LibraryGrid *grid = [[LibraryGrid alloc] initWithFrame:NSMakeRect(0, 0, 400, 400)];
+    grid.collectionViewLayout = flow;
+    grid.dataSource = owner;
+    grid.delegate = owner;
+    grid.selectable = grid.allowsMultipleSelection = YES;
+    grid.backgroundColors = @[ NSColor.clearColor ];
+    [grid registerClass:GridItem.class forItemWithIdentifier:@"picture"];
+    [grid setDraggingSourceOperationMask:NSDragOperationCopy forLocal:NO];
+    NSClickGestureRecognizer *twice = [[NSClickGestureRecognizer alloc] initWithTarget:owner
+                                                                                action:open];
+    twice.numberOfClicksRequired = 2;
+    twice.delaysPrimaryMouseButtonEvents = NO;
+    [grid addGestureRecognizer:twice];
+    return grid;
+}
+static inline NSCollectionViewItem *gridItem(NSCollectionView *view, NSIndexPath *path,
+                                             NSURL *url) {
+    NSCollectionViewItem *item = [view makeItemWithIdentifier:@"picture" forIndexPath:path];
+    showThumbnail((ThumbnailView *)item.imageView, url);
+    item.imageView.accessibilityLabel = url.lastPathComponent;
+    return item;
+}
+static inline NSArray<NSURL *> *chosenFiles(NSCollectionView *grid, NSArray<NSURL *> *files) {
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSet];
+    for (NSIndexPath *path in grid.selectionIndexPaths)
+        if (path.item < files.count)
+            [rows addIndex:path.item];
+    return [files objectsAtIndexes:rows] ?: @[];
+}
+// Reload without losing what was selected.
+static inline void reloadGrid(NSCollectionView *grid, NSArray<NSURL *> *files, NSArray *chosen) {
+    [grid reloadData];
+    NSSet *keep = [NSSet setWithArray:chosen];
+    NSMutableSet *paths = [NSMutableSet set];
+    [files enumerateObjectsUsingBlock:^(NSURL *url, NSUInteger i, BOOL *stop) {
+      if ([keep containsObject:url])
+          [paths addObject:[NSIndexPath indexPathForItem:i inSection:0]];
+    }];
+    grid.selectionIndexPaths = paths;
+}
+static inline NSSegmentedControl *layoutSwitch(id target, SEL action, NSString *list,
+                                               NSString *symbol) {
+    NSSegmentedControl *control = [NSSegmentedControl
+        segmentedControlWithImages:@[
+            [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:list],
+            [NSImage imageWithSystemSymbolName:@"square.grid.2x2" accessibilityDescription:@"Grid"]
+        ]
+                      trackingMode:NSSegmentSwitchTrackingSelectOne
+                            target:target
+                            action:action];
+    [control setToolTip:list forSegment:0];
+    [control setToolTip:@"Grid" forSegment:1];
+    return control;
+}
