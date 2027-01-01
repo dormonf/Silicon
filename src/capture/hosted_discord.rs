@@ -313,10 +313,143 @@ unsafe fn dialog_diagnostics(api: &IUIAutomation, root: HWND) -> Vec<&'static st
         "oauth",
         "timed out",
         "failed to load",
+        "welcome back",
+        "welcome to discord",
+        "verify",
+        "sign in",
+        "log in",
+        "login",
+        "register",
+        "qr code",
+        "email",
+        "password",
+        "open discord",
+        "get started",
+        "checking",
+        "loading",
+        "connecting",
+        "access denied",
+        "cloudflare",
+        "forbidden",
+        "rate limit",
+        "browser",
+        "crashed",
+        "reload",
+        "retry",
+        "something",
+        "try again",
+        "authentication",
     ]
     .into_iter()
     .filter(|term| content.contains(*term))
     .collect()
+}
+
+// Diagnose a fresh Discord profile without logging names, values or images.
+unsafe fn desktop_roles(api: &IUIAutomation, root: HWND) -> windows::core::Result<()> {
+    let node = api.ElementFromHandle(ComWindow(root))?;
+    let request = api.CreateCacheRequest()?;
+    request.SetTreeScope(TreeScope_Element)?;
+    request.AddProperty(UIA_ControlTypePropertyId)?;
+    request.AddProperty(UIA_BoundingRectanglePropertyId)?;
+    request.AddProperty(UIA_IsOffscreenPropertyId)?;
+    let items =
+        node.FindAllBuildCache(TreeScope_Descendants, &api.CreateTrueCondition()?, &request)?;
+    let mut roles = std::collections::BTreeMap::new();
+    for index in 0..items.Length()?.min(128) {
+        let item = items.GetElement(index)?;
+        let role = item.CachedControlType()?;
+        *roles.entry(role.0).or_insert(0u32) += 1;
+        if role == UIA_EditControlTypeId
+            || role == UIA_DocumentControlTypeId
+            || role == UIA_ButtonControlTypeId
+        {
+            let b = item.CachedBoundingRectangle()?;
+            println!(
+                "Discord role={} bounds={:?} offscreen={}",
+                role.0,
+                (b.left, b.top, b.right, b.bottom),
+                item.CachedIsOffscreen()?.as_bool()
+            );
+        }
+    }
+    println!(
+        "Discord main roles={roles:?} categories={:?}",
+        dialog_diagnostics(api, root)
+    );
+    Ok(())
+}
+
+// For a renderer with no accessible descendants, check only public startup
+// labels in memory. Neither the pixels nor recognized text leave the process.
+fn painted_status(mut surface: Surface, area: Rect) -> windows::core::Result<()> {
+    use windows::{
+        Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
+        Media::Ocr::OcrEngine,
+        Storage::Streams::DataWriter,
+    };
+    let Ok(mut frame) = surface.frame(area, area) else {
+        return Ok(());
+    };
+    for px in frame.bgra.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+    let engine = OcrEngine::TryCreateFromUserProfileLanguages()?;
+    let bytes = DataWriter::new()?;
+    bytes.WriteBytes(&frame.bgra)?;
+    let bitmap = SoftwareBitmap::CreateCopyFromBuffer(
+        &bytes.DetachBuffer()?,
+        BitmapPixelFormat::Bgra8,
+        area.w,
+        area.h,
+    )?;
+    let result = engine.RecognizeAsync(&bitmap)?.get()?;
+    let text = result.Text()?.to_string().to_lowercase();
+    let tags: Vec<_> = [
+        "welcome",
+        "log in",
+        "login",
+        "sign in",
+        "get started",
+        "password",
+        "qr code",
+        "email",
+        "register",
+        "checking",
+        "connecting",
+        "update",
+        "loading",
+        "discord",
+        "failed",
+        "error",
+        "crash",
+        "bad gateway",
+        "browser",
+        "network",
+        "limited",
+        "blocked",
+        "forbidden",
+        "access denied",
+        "reload",
+        "unexpected",
+        "something",
+        "verify",
+        "try again",
+        "cloudflare",
+        "captcha",
+        "region",
+        "country",
+        "proxy",
+        "launch",
+        "unable",
+        "unsupported",
+        "server",
+    ]
+    .into_iter()
+    .filter(|term| text.contains(*term))
+    .collect();
+    println!("Discord painted startup labels={tags:?}");
+    Ok(())
 }
 
 fn startup_snap(targets: &Targets, root: HWND, outer: Rect, label: &str) -> bool {
@@ -466,6 +599,9 @@ fn exercise(web: bool, startup_only: bool) {
     let mut attempts = 0;
     let mut startup = false;
     let mut checked_dialog = None;
+    let mut inspected_at = 0;
+    let mut raised = false;
+    let mut main_verified = false;
     let mut evidence = UpdaterEvidence::default();
     let mut last = String::new();
     let start = Instant::now();
@@ -517,6 +653,41 @@ fn exercise(web: bool, startup_only: bool) {
             };
             form |= !fields.is_empty();
             let class = window_class(root);
+            if startup_only && outer.w > 440 && outer.h >= 240 && !tool {
+                if !exposed && !raised {
+                    if let Some((cover, bounds)) = targets.window_at(center) {
+                        println!(
+                            "Discord main window covered by {} {bounds:?}",
+                            window_class(cover)
+                        );
+                    }
+                    // Raise only the verified application on the disposable
+                    // desktop. Do not dismiss prompts or synthesize input.
+                    unsafe {
+                        BringWindowToTop(root);
+                        SetForegroundWindow(root);
+                    }
+                    raised = true;
+                    continue;
+                }
+                let elapsed = start.elapsed().as_secs();
+                if elapsed >= inspected_at + 12 && inspected_at < 42 {
+                    if let Err(e) = unsafe { desktop_roles(&api, root) } {
+                        println!("Discord main UIA status {:?}", e.code());
+                    }
+                    if exposed && fields.is_empty() {
+                        if let Ok(surface) = Surface::freeze(outer) {
+                            if let Err(e) = painted_status(surface, outer) {
+                                println!("Discord startup labels unavailable {:?}", e.code());
+                            }
+                        }
+                    }
+                    inspected_at = elapsed;
+                }
+                if !main_verified && exposed && elapsed >= 14 {
+                    main_verified = startup_snap(&targets, root, outer, "main window");
+                }
+            }
             let mut state = format!("pid={pid} window={outer:?} class={class} main={main} exposed={exposed} edit bounds and password flags={fields:?}");
             if startup_only && exposed && fields.is_empty() && !main && outer.w > 440 {
                 if checked_dialog != Some(root) {
@@ -630,7 +801,7 @@ fn exercise(web: bool, startup_only: bool) {
                     app.arg("--squirrel-firstrun");
                     println!("Discord post-install first launch");
                 }
-                app.arg("--force-renderer-accessibility");
+                app.arg("--force-renderer-accessibility=complete");
             }
             let child = app
                 .stdin(Stdio::null())
