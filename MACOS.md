@@ -54,6 +54,7 @@ The app reads a signed [Mac feed](packaging/macos/appcast.xml) over HTTPS from G
 
 | Mac version | Build | Changes |
 | --- | --- | --- |
+| 1.1.9-preview.1 | 5 | About half the memory kept after browsing folders of thousands of images, and faster listing |
 | 1.1.8-preview.1 | 4 | Same signing certificate on every release so Screen Recording access can carry over, and a prompt to renew access after an update |
 | 1.1.7-preview.1 | 3 | Signed Sparkle updates on macOS 12 or later and a Screen Recording repair option |
 | 1.1.6-preview.1 | 2 | JPEG and HEIC, History and Studio grids, selection and deletion, save in place, capture feedback, region styles and manual update checks |
