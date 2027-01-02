@@ -196,12 +196,13 @@ static inline BOOL isDeleteKey(NSEvent *event) {
 }
 @interface LibraryTable : NSTableView
 @property(copy) void (^onDelete)(void);
+@property(copy) BOOL (^onKey)(NSEvent *);
 @end
 @implementation LibraryTable
 - (void)keyDown:(NSEvent *)event {
     if (self.onDelete && isDeleteKey(event))
         self.onDelete();
-    else
+    else if (!self.onKey || !self.onKey(event))
         [super keyDown:event];
 }
 @end
