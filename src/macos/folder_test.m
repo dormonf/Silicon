@@ -30,8 +30,81 @@ int silicon_capture_area(double x, double y, double w, double h, const char *pat
 }
 @end
 
+// Foundation's own listing, slower and heavier, decides what the folder should contain.
+static NSArray<NSString *> *expectedFiles(NSURL *folder) {
+    NSArray *keys =
+        @[ NSURLContentModificationDateKey, NSURLIsRegularFileKey, NSURLIsSymbolicLinkKey ];
+    NSMutableArray<NSURL *> *files = [NSMutableArray array];
+    for (NSURL *url in [NSFileManager.defaultManager
+               contentsOfDirectoryAtURL:folder
+             includingPropertiesForKeys:keys
+                                options:NSDirectoryEnumerationSkipsHiddenFiles
+                                  error:nil]) {
+        NSDictionary *info = [url resourceValuesForKeys:keys error:nil];
+        if ([@[ @"png", @"jpg", @"jpeg", @"heic" ]
+                containsObject:url.pathExtension.lowercaseString] &&
+            [info[NSURLIsRegularFileKey] boolValue] && ![info[NSURLIsSymbolicLinkKey] boolValue])
+            [files addObject:url];
+    }
+    [files sortUsingComparator:^NSComparisonResult(NSURL *a, NSURL *b) {
+      NSDate *x = nil, *y = nil;
+      [a getResourceValue:&x forKey:NSURLContentModificationDateKey error:nil];
+      [b getResourceValue:&y forKey:NSURLContentModificationDateKey error:nil];
+      NSComparisonResult order = [y compare:x];
+      return order == NSOrderedSame ? [a.lastPathComponent compare:b.lastPathComponent] : order;
+    }];
+    return [files valueForKey:@"lastPathComponent"];
+}
+static void testListing(void) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSURL *folder = [NSURL fileURLWithPath:root isDirectory:YES];
+    NSError *error = nil;
+    assert(!libraryFiles(folder, &error) && error && error.localizedDescription.length);
+    assert([fm createDirectoryAtPath:[root stringByAppendingString:@"/Folder.png"]
+         withIntermediateDirectories:YES
+                          attributes:nil
+                               error:nil]);
+    error = nil;
+    assert(libraryFiles(folder, &error).count == 0 && !error);
+    NSArray *images = @[
+        @"a.png", @"B.PNG", @"c.jpg", @"d.JpEg", @"e.heic", @"two.dots.png", @"100% #1?.png",
+        @"Cafe\u0301.png", @"Caf\u00e9 2.png", @"写真 📷.jpg", @"flagged.png"
+    ];
+    NSArray *others = @[
+        @".hidden.png", @"png", @"notes.txt", @"photo.gif", @"photo.png.part", @"trailing.", @".png"
+    ];
+    int age = 0;
+    for (NSString *name in [images arrayByAddingObjectsFromArray:others]) {
+        NSString *path = [root stringByAppendingPathComponent:name];
+        assert([@"x" writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil]);
+        // Pairs share a date, so names decide their order.
+        NSDate *date = [NSDate dateWithTimeIntervalSince1970:1700000000 + age++ / 2 + .25];
+        assert([fm setAttributes:@{NSFileModificationDate : date} ofItemAtPath:path error:nil]);
+    }
+    assert(!chflags([root stringByAppendingString:@"/flagged.png"].fileSystemRepresentation,
+                    UF_HIDDEN));
+    assert([fm createSymbolicLinkAtPath:[root stringByAppendingString:@"/link.png"]
+                    withDestinationPath:@"a.png"
+                                  error:nil]);
+    assert([@"x" writeToFile:[root stringByAppendingString:@"/Folder.png/inside.png"]
+                  atomically:NO
+                    encoding:NSUTF8StringEncoding
+                       error:nil]);
+    NSArray<NSURL *> *files = libraryFiles(folder, &error);
+    assert(!error && files.count == images.count - 1);
+    assert([[files valueForKey:@"lastPathComponent"] isEqual:expectedFiles(folder)]);
+    for (NSURL *url in files) {
+        // Studio and the grids match pictures by URL.
+        assert([url isEqual:[NSURL fileURLWithPath:url.path]]);
+        assert([fm fileExistsAtPath:url.path]);
+    }
+    assert([fm removeItemAtPath:root error:nil]);
+}
+
 int main(void) {
     @autoreleasepool {
+        testListing();
         NSURL *root =
             [NSURL fileURLWithPath:[NSTemporaryDirectory()
                                        stringByAppendingPathComponent:NSUUID.UUID.UUIDString]

@@ -28,7 +28,7 @@ Choose an existing folder in the welcome guide or **Settings â†’ Choose Folderâ€
 
 - Run `xcrun clang -fobjc-arc -Wall -Werror src/macos/panel_test.m -framework Cocoa -framework Carbon -framework CoreGraphics -framework ImageIO -framework QuartzCore -o /tmp/silicon-panel-test && /tmp/silicon-panel-test` in a Mac desktop session to exercise recent image ordering, drag items, shortcut dispatch, double-click routing and sidebar navigation.
 
-- Run `xcrun clang -fobjc-arc -Wall -Werror src/macos/folder_test.m -framework Cocoa -framework Carbon -framework CoreGraphics -framework ImageIO -framework QuartzCore -o /tmp/silicon-folder-test && /tmp/silicon-folder-test` to check folder selection with isolated preferences.
+- Run `xcrun clang -fobjc-arc -Wall -Werror src/macos/folder_test.m -framework Cocoa -framework Carbon -framework CoreGraphics -framework ImageIO -framework QuartzCore -o /tmp/silicon-folder-test && /tmp/silicon-folder-test` to check folder selection with isolated preferences, cleanup eligibility and which files a folder lists.
 
 - Run `cargo test --locked -j 2 -- --test-threads=1 --nocapture` with FFmpeg and FFprobe available.
 - Run `target/release/Silicon.app/Contents/MacOS/SiliconStudio --self-test` in a macOS desktop session to exercise Studio with offscreen disposable PNG, JPEG and HEIC images, including rotated, wide color, mislabeled and damaged files.
