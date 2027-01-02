@@ -5,16 +5,16 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Silicon</title>
         <sparkle:bundleIdentifier>com.github.gunter1235.silicon</sparkle:bundleIdentifier>
         <item>
-            <title>1.1.7</title>
-            <pubDate>Fri, 01 Jan 2027 19:40:18 -0500</pubDate>
-            <sparkle:version>3</sparkle:version>
-            <sparkle:shortVersionString>1.1.7</sparkle:shortVersionString>
+            <title>1.1.8</title>
+            <pubDate>Fri, 01 Jan 2027 20:03:38 -0500</pubDate>
+            <sparkle:version>4</sparkle:version>
+            <sparkle:shortVersionString>1.1.8</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/dormonf/Silicon/releases/download/macos-v1.1.7-preview.1/Silicon-macOS-arm64.dmg" length="3266650" type="application/octet-stream" sparkle:edSignature="fEeljJ5ostFX8xyPAERjxp8nN7bGYfcMirfFWEHTajtDbg+VQ1aaF/dvPSYjEgAI0mRNXfxIh+y5RKyQcueuCQ=="></enclosure>
+            <enclosure url="https://github.com/dormonf/Silicon/releases/download/macos-v1.1.8-preview.1/Silicon-macOS-arm64.dmg" length="3282472" type="application/octet-stream" sparkle:edSignature="OT/1JFd/0H8SRF8SkiyODQP97KStdx+I5mXJXw6CDkyHWrR8pK9j6GNyCHns144X27/7TRgYLrxSfuhcZgvSAw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 5J0J1RbI+dW4LKo4M8wdQ+jAx2edE0PRFyztoNqTygmCU6wG7KL1my6rpqKe0GDWmHgL56Q4vLoAvBazw8psDg==
+edSignature: oRcPpb/l90UrDE7IUnuULRDAHajtOtNWTsXfk0kLaZapviJH+ELwVkiSZ0ZuoYd5+7BPDkz5obqeVV3Frc1kDw==
 length: 1229
 -->
