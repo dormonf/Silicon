@@ -2,21 +2,28 @@
 #import <Cocoa/Cocoa.h>
 #import <Accelerate/Accelerate.h>
 #import <ImageIO/ImageIO.h>
-enum { ArrowTool, BoxTool, CircleTool, BlurTool, RedactTool, TextTool, StepTool };
+enum { ArrowTool, BoxTool, CircleTool, BlurTool, RedactTool, TextTool, StepTool, SelectTool,
+       LineTool, PenTool, HighlightTool, CropTool };
 typedef struct {
     int kind, x, y, u, v;
     uint32_t color; // 0xRRGGBB. Blur and Redact ignore it.
-    int size;       // Height of text and steps, in image pixels.
-    int text;       // A step's number, or where the canvas keeps the words.
+    int size;       // Height of text and steps, or the thickness of a line, in image pixels.
+    int text;       // A step's number, or where the canvas keeps the words or a pen's points.
 } Shape;
-// A drawn label for the renderer.
+// What a shape needs besides its numbers: a drawn label, or the points of a pen.
 typedef struct {
     const unsigned char *pixels;
     int x, y;
     uint32_t width, height;
-} Label;
+    const int *points;
+    size_t count;
+} Extra;
 static BOOL isLabel(int kind) {
     return kind == TextTool || kind == StepTool;
+}
+static BOOL isStroke(int kind) {
+    return kind == ArrowTool || kind == BoxTool || kind == CircleTool || kind == LineTool ||
+           kind == PenTool;
 }
 static BOOL isEffect(int kind) {
     return kind == BlurTool || kind == RedactTool;
@@ -43,6 +50,40 @@ static uint32_t shapeValue(NSColor *color) {
     return c ? part(c.redComponent) << 16 | part(c.greenComponent) << 8 | part(c.blueComponent)
              : palette[0].color;
 }
+static BOOL isStraight(int kind) {
+    return kind == ArrowTool || kind == LineTool;
+}
+// Labels and pen strokes move as a whole. Arrows and lines have two ends, the rest four corners.
+static int handleCount(int kind) {
+    return isLabel(kind) || kind == PenTool ? 0 : isStraight(kind) ? 2 : 4;
+}
+static NSPoint handlePoint(Shape s, int handle) {
+    return NSMakePoint(handle == 0 || handle == 3 ? s.x : s.u,
+                       handle == 0 || handle == 2 ? s.y : s.v);
+}
+// The renderer's arrow: a filled head that grows with the line.
+static double arrowHead(Shape s) {
+    return MIN(s.size * 5 + 6, MAX(1, hypot(s.u - s.x, s.v - s.y)));
+}
+// Shift gives squares, circles and arrows in steps of 45 degrees.
+static NSPoint constrain(NSPoint from, NSPoint to, BOOL straight) {
+    double dx = to.x - from.x, dy = to.y - from.y, side = MIN(fabs(dx), fabs(dy));
+    if (straight && fabs(dx) > 2.414 * fabs(dy))
+        return NSMakePoint(to.x, from.y);
+    if (straight && fabs(dy) > 2.414 * fabs(dx))
+        return NSMakePoint(from.x, to.y);
+    return NSMakePoint(from.x + copysign(side, dx), from.y + copysign(side, dy));
+}
+static double lineDistance(NSPoint p, NSPoint a, NSPoint b) {
+    double x = b.x - a.x, y = b.y - a.y, length = x * x + y * y;
+    double t = length ? MAX(0, MIN(1, ((p.x - a.x) * x + (p.y - a.y) * y) / length)) : 0;
+    return hypot(p.x - a.x - t * x, p.y - a.y - t * y);
+}
+static BOOL insideOval(NSPoint p, NSRect r) {
+    if (r.size.width <= 0 || r.size.height <= 0)
+        return NO;
+    return hypot((p.x - NSMidX(r)) / (r.size.width / 2), (p.y - NSMidY(r)) / (r.size.height / 2)) <= 1;
+}
 // Blur one area like the renderer does: three box passes, reading only pixels inside it.
 static void blurArea(CGContextRef c, CGRect area, double sigma) {
     size_t width = CGBitmapContextGetWidth(c), height = CGBitmapContextGetHeight(c),
@@ -66,7 +107,7 @@ static void blurArea(CGContextRef c, CGRect area, double sigma) {
     }
 }
 extern void silicon_render_pixels(const unsigned char *, uint32_t, uint32_t, const Shape *,
-                                  const Label *, size_t, void (*)(const unsigned char *, size_t));
+                                  const Extra *, size_t, void (*)(const unsigned char *, size_t));
 // Synchronous callback on the main thread.
 static NSData *output;
 static void receive(const unsigned char *bytes, size_t count) {
@@ -106,7 +147,7 @@ static CGImageRef copyUpright(NSURL *url, BOOL *png) CF_RETURNS_RETAINED {
         CFRelease(src);
     return image;
 }
-static const int textSizes[] = {24, 36, 56, 88};
+static const int textSizes[] = {24, 36, 56, 88}, strokeSizes[] = {2, 4, 8, 14};
 static NSDictionary *textStyle(uint32_t color, CGFloat size) {
     return @{
         NSFontAttributeName : [NSFont systemFontOfSize:size weight:NSFontWeightSemibold],
@@ -183,7 +224,8 @@ static NSData *labelPixels(Shape s, NSString *text, NSRect box) {
     return data;
 }
 // The exported PNG carries no profile, so convert display and wide color to sRGB first.
-static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) {
+static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts,
+                   NSArray<NSData *> *paths) {
     size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
     NSMutableData *pixels = [NSMutableData dataWithLength:w * h * 4];
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -197,10 +239,16 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     CGContextDrawImage(context, CGRectMake(0, 0, w, h), image);
     CGContextRelease(context);
     size_t count = marks.length / sizeof(Shape);
-    NSMutableData *labels = [NSMutableData dataWithLength:count * sizeof(Label)];
+    NSMutableData *extras = [NSMutableData dataWithLength:count * sizeof(Extra)];
     NSMutableArray *drawn = [NSMutableArray array]; // Owns the pixels during the call.
     for (size_t i = 0; i < count; i++) {
         Shape s = ((const Shape *)marks.bytes)[i];
+        Extra *extra = (Extra *)extras.mutableBytes + i;
+        if (s.kind == PenTool) {
+            NSData *path = paths[s.text];
+            extra->points = path.bytes;
+            extra->count = path.length / sizeof(int[2]);
+        }
         if (!isLabel(s.kind))
             continue;
         NSString *text = labelText(s, texts);
@@ -210,10 +258,9 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
         if (!data)
             return;
         [drawn addObject:data];
-        ((Label *)labels.mutableBytes)[i] =
-            (Label){data.bytes, box.origin.x, box.origin.y, box.size.width, box.size.height};
+        *extra = (Extra){data.bytes, box.origin.x, box.origin.y, box.size.width, box.size.height};
     }
-    silicon_render_pixels(pixels.bytes, (uint32_t)w, (uint32_t)h, marks.bytes, labels.bytes, count,
+    silicon_render_pixels(pixels.bytes, (uint32_t)w, (uint32_t)h, marks.bytes, extras.bytes, count,
                           receive);
 }
 // Studio has no menu bar, so the usual editing keys are handled here. Without this, Command-C
@@ -260,19 +307,422 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
 @property NSMutableData *marks;
 // Words used by text shapes. Undo can leave unused ones until the next image opens.
 @property NSMutableArray<NSString *> *texts;
+// The points of pen strokes, measured from where each one starts so that moving one is cheap.
+@property NSMutableArray<NSData *> *paths;
+@property NSMutableData *stroke; // The one being drawn.
 @property TextEditor *editor;
-@property int size;
+@property int size, weight;
 @property int tool;
 @property uint32_t color;
 @property BOOL drawing;
 @property Shape pending;
+// Earlier and undone versions of marks.
+@property NSMutableArray<NSData *> *past, *future;
+// A run of small changes, such as arrow keys, is undone at once.
+@property NSString *run;
+// Positions in marks, or -1. The text being edited is hidden under its editor.
+@property NSInteger selected, editing;
+// A shape being moved (handle -1) or resized.
+@property BOOL adjusting, moved;
+@property int handle;
+@property Shape origin;
+// Where the press began, in the window and in image pixels.
+@property NSPoint grab, grabPixel;
+@property(copy) void (^onChange)(void);
+@property(copy) BOOL (^onKey)(NSEvent *);
 @end
 @implementation Canvas
+- (instancetype)initWithFrame:(NSRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        [self reset];
+        [self addTrackingArea:[[NSTrackingArea alloc]
+                                  initWithRect:NSZeroRect
+                                       options:NSTrackingMouseMoved | NSTrackingCursorUpdate |
+                                               NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+                                         owner:self
+                                      userInfo:nil]];
+    }
+    return self;
+}
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+- (void)reset {
+    self.editing = self.selected = -1;
+    [self cancelText];
+    self.marks = [NSMutableData data];
+    self.texts = [NSMutableArray array];
+    self.paths = [NSMutableArray array];
+    self.past = [NSMutableArray array];
+    self.future = [NSMutableArray array];
+    self.run = nil;
+    self.drawing = self.adjusting = NO;
+    [self changed];
+}
+- (void)changed {
+    self.needsDisplay = YES;
+    if (self.onChange)
+        self.onChange();
+}
+- (NSUInteger)count {
+    return self.marks.length / sizeof(Shape);
+}
+- (Shape *)shapes {
+    return self.marks.mutableBytes;
+}
+- (void)select:(NSInteger)index {
+    self.selected = index;
+    self.run = nil;
+    [self changed];
+}
+// Call before changing marks.
+- (void)remember:(NSString *)run {
+    if (!run || ![run isEqual:self.run])
+        [self.past addObject:[self.marks copy]];
+    [self.future removeAllObjects];
+    self.run = run;
+}
+- (void)travel:(BOOL)redo {
+    NSMutableArray *from = redo ? self.future : self.past, *to = redo ? self.past : self.future;
+    if (!from.count || self.drawing || self.adjusting)
+        return;
+    NSUInteger before = self.count;
+    int kind = self.selected < 0 ? CropTool : self.shapes[self.selected].kind;
+    [to addObject:[self.marks copy]];
+    self.marks = [from.lastObject mutableCopy];
+    [from removeLastObject];
+    BOOL same = self.count == before && kind != CropTool && self.shapes[self.selected].kind == kind;
+    [self select:same ? self.selected : -1];
+}
+- (void)add:(Shape)s {
+    [self remember:nil];
+    [self.marks appendBytes:&s length:sizeof s];
+    [self select:self.count - 1];
+}
+- (void)replace:(Shape)s run:(NSString *)run {
+    if (!memcmp(&s, &self.shapes[self.selected], sizeof s))
+        return;
+    [self remember:run];
+    self.shapes[self.selected] = s;
+    [self changed];
+}
+- (void)removeSelected:(id)sender {
+    if (self.selected < 0 || self.adjusting)
+        return;
+    [self remember:nil];
+    [self.marks replaceBytesInRange:NSMakeRange(self.selected * sizeof(Shape), sizeof(Shape))
+                          withBytes:NULL
+                             length:0];
+    [self select:-1];
+}
+- (void)moveSelectedTo:(NSInteger)index {
+    if (self.selected < 0 || self.selected == index || self.adjusting)
+        return;
+    [self remember:nil];
+    Shape s = self.shapes[self.selected];
+    [self.marks replaceBytesInRange:NSMakeRange(self.selected * sizeof s, sizeof s)
+                          withBytes:NULL
+                             length:0];
+    [self.marks replaceBytesInRange:NSMakeRange(index * sizeof s, 0) withBytes:&s length:sizeof s];
+    [self select:index];
+}
+- (void)bringToFront:(id)sender {
+    [self moveSelectedTo:(NSInteger)self.count - 1];
+}
+- (void)sendToBack:(id)sender {
+    [self moveSelectedTo:0];
+}
+- (void)duplicate:(id)sender {
+    if (self.selected < 0 || self.adjusting)
+        return;
+    Shape from = self.shapes[self.selected], s = [self shift:from x:14 y:14];
+    if (s.x == from.x && s.y == from.y)
+        s = [self shift:from x:-14 y:-14];
+    if (s.kind == StepTool)
+        s.text = self.nextStep;
+    [self add:s];
+}
+- (void)editSelected:(id)sender {
+    if (self.selected >= 0 && !self.adjusting && self.shapes[self.selected].kind == TextTool)
+        [self editText:self.selected];
+}
+- (void)recolor:(uint32_t)color run:(NSString *)run {
+    if (self.selected < 0 || self.adjusting || isEffect(self.shapes[self.selected].kind))
+        return;
+    Shape s = self.shapes[self.selected];
+    s.color = color;
+    [self replace:s run:run];
+}
+- (void)resizeSelected:(NSInteger)index {
+    if (self.selected < 0 || self.adjusting)
+        return;
+    Shape s = self.shapes[self.selected];
+    if (!isLabel(s.kind) && !isStroke(s.kind))
+        return;
+    s.size = (isLabel(s.kind) ? textSizes : strokeSizes)[index];
+    [self replace:s run:nil];
+}
+// Shapes stay on the image, and text keeps some of its first letters there.
+- (Shape)shift:(Shape)s x:(double)dx y:(double)dy {
+    NSRect c = self.crop;
+    int margin = s.kind == TextTool ? s.size : 0;
+    int left = NSMinX(c) - MIN(s.x, s.u), right = NSMaxX(c) - 1 - margin - MAX(s.x, s.u),
+        up = NSMinY(c) - MIN(s.y, s.v), down = NSMaxY(c) - 1 - margin - MAX(s.y, s.v);
+    // Something already past an edge may stay there.
+    int x = MAX(MIN(0, left), MIN(MAX(0, right), lround(dx)));
+    int y = MAX(MIN(0, up), MIN(MAX(0, down), lround(dy)));
+    s.x += x, s.u += x, s.y += y, s.v += y;
+    return s;
+}
+- (CGFloat)scale {
+    return self.area.size.width / self.crop.size.width;
+}
+- (NSPoint)viewPoint:(NSPoint)pixel {
+    NSRect r = self.area, c = self.crop;
+    return NSMakePoint(r.origin.x + (pixel.x - c.origin.x) * self.scale,
+                       r.origin.y + (pixel.y - c.origin.y) * self.scale);
+}
+// How strongly a shape claims a point: 0 misses it, 1 is the empty middle of an outline. Blurs and
+// redactions are always drawn on top.
+- (int)claim:(Shape)s at:(NSPoint)p {
+    double pad = 6 / self.scale;
+    if (s.kind == CropTool)
+        return 0;
+    // Like the middle of a box, so shapes under or over a highlight are easy to reach.
+    if (s.kind == HighlightTool)
+        return NSPointInRect(p, NSInsetRect([self covered:s], -pad, -pad));
+    if (isEffect(s.kind))
+        return NSPointInRect(p, NSInsetRect([self covered:s], -pad, -pad)) ? 3 + (s.kind == RedactTool)
+                                                                           : 0;
+    if (s.kind == TextTool) {
+        NSSize size = textSize(labelText(s, self.texts), s.size);
+        return NSPointInRect(p, NSInsetRect(NSMakeRect(s.x, s.y, size.width, size.height), -pad, -pad))
+                   ? 2
+                   : 0;
+    }
+    if (s.kind == StepTool)
+        return hypot(p.x - s.x, p.y - s.y) <= stepRadius(s) + stepRing(s) + pad ? 2 : 0;
+    pad += s.size / 2.;
+    NSPoint from = NSMakePoint(s.x, s.y), to = NSMakePoint(s.u, s.v);
+    if (isStraight(s.kind)) {
+        if (lineDistance(p, from, to) <= pad)
+            return 2;
+        double head = arrowHead(s), length = hypot(to.x - from.x, to.y - from.y);
+        NSPoint neck = NSMakePoint(to.x - (to.x - from.x) * head / MAX(1, length),
+                                   to.y - (to.y - from.y) * head / MAX(1, length));
+        return s.kind == ArrowTool && lineDistance(p, neck, to) <= head * .42 + 2 ? 2 : 0;
+    }
+    if (s.kind == PenTool) {
+        NSData *path = [self pathOf:s];
+        const int(*points)[2] = path.bytes;
+        NSPoint last = from;
+        for (NSUInteger i = 0; i < path.length / sizeof *points; i++) {
+            NSPoint next = NSMakePoint(s.x + points[i][0], s.y + points[i][1]);
+            if (lineDistance(p, last, next) <= pad)
+                return 2;
+            last = next;
+        }
+        return 0;
+    }
+    NSRect r = NSMakeRect(MIN(s.x, s.u), MIN(s.y, s.v), abs(s.x - s.u), abs(s.y - s.v));
+    NSRect outer = NSInsetRect(r, -pad, -pad), inner = NSMakeRect(r.origin.x + pad, r.origin.y + pad,
+                                                                  r.size.width - 2 * pad,
+                                                                  r.size.height - 2 * pad);
+    BOOL oval = s.kind == CircleTool;
+    if (!(oval ? insideOval(p, outer) : NSPointInRect(p, outer)))
+        return 0;
+    BOOL hollow = inner.size.width > 0 && inner.size.height > 0 &&
+                  (oval ? insideOval(p, inner) : NSPointInRect(p, inner));
+    return hollow ? 1 : 2;
+}
+- (NSData *)pathOf:(Shape)s {
+    return s.text < 0 ? self.stroke : self.paths[s.text];
+}
+- (NSRect)boundsOf:(Shape)s {
+    NSRect r = [self covered:s];
+    if (s.kind == PenTool) {
+        NSData *path = [self pathOf:s];
+        const int(*points)[2] = path.bytes;
+        for (NSUInteger i = 0; i < path.length / sizeof *points; i++)
+            r = NSUnionRect(r, NSMakeRect(s.x + points[i][0], s.y + points[i][1], 1, 1));
+        r = NSInsetRect(r, -s.size / 2., -s.size / 2.);
+    } else if (s.kind == TextTool)
+        r.size = textSize(labelText(s, self.texts), s.size);
+    else if (s.kind == StepTool)
+        r = labelBounds(s, @"");
+    return r;
+}
+- (NSInteger)shapeUnder:(NSPoint)p {
+    NSInteger best = -1;
+    int most = 0;
+    for (NSInteger i = self.count - 1; i >= 0; i--) {
+        int claim = [self claim:self.shapes[i] at:p];
+        if (claim > most) {
+            most = claim;
+            best = i;
+        }
+    }
+    return best;
+}
+// What a press would grab: a handle of the selection, or a shape to move. NO means draw.
+- (BOOL)grabs:(NSEvent *)e handle:(int *)handle shape:(NSInteger *)shape {
+    NSPoint at = [self convertPoint:e.locationInWindow fromView:nil];
+    *handle = -1;
+    *shape = -1;
+    if (!self.image)
+        return NO;
+    if (self.selected >= 0) {
+        Shape s = self.shapes[self.selected];
+        double nearest = 9;
+        for (int i = 0; i < handleCount(s.kind); i++) {
+            NSPoint h = [self viewPoint:handlePoint(s, i)];
+            double distance = hypot(at.x - h.x, at.y - h.y);
+            if (distance < nearest) {
+                nearest = distance;
+                *handle = i;
+                *shape = self.selected;
+            }
+        }
+        if (*handle >= 0)
+            return YES;
+    }
+    if (!NSPointInRect(at, self.area))
+        return NO;
+    NSPoint p = [self pixel:e];
+    // The line of the selection can be dragged with any tool.
+    if (self.selected >= 0 && [self claim:self.shapes[self.selected] at:p] == 2) {
+        *shape = self.selected;
+        return YES;
+    }
+    NSInteger under = [self shapeUnder:p];
+    if (under < 0 || !(self.tool == SelectTool || e.modifierFlags & NSEventModifierFlagCommand ||
+                       (isLabel(self.tool) && self.shapes[under].kind == self.tool)))
+        return NO;
+    *shape = under;
+    return YES;
+}
+- (void)mouseMoved:(NSEvent *)e {
+    int handle;
+    NSInteger shape;
+    if (self.editor && NSPointInRect([self convertPoint:e.locationInWindow fromView:nil],
+                                     self.editor.frame))
+        return;
+    BOOL grabs = [self grabs:e handle:&handle shape:&shape];
+    BOOL draws = self.tool != SelectTool && self.image &&
+                 NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.area);
+    [grabs && handle < 0 ? NSCursor.openHandCursor
+     : grabs || draws    ? NSCursor.crosshairCursor
+                         : NSCursor.arrowCursor set];
+}
+- (void)cursorUpdate:(NSEvent *)e {
+    [self mouseMoved:e];
+}
+- (void)keyDown:(NSEvent *)e {
+    NSEventModifierFlags flags =
+        e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                           NSEventModifierFlagOption | NSEventModifierFlagShift);
+    unichar key = e.charactersIgnoringModifiers.length ? [e.charactersIgnoringModifiers characterAtIndex:0] : 0;
+    BOOL some = self.selected >= 0;
+    if (key == 27 && (self.drawing || self.adjusting || some)) {
+        [self cancelDrag];
+        return;
+    }
+    if (self.drawing || self.adjusting)
+        return;
+    if (some && flags == NSEventModifierFlagCommand && (key == 'd' || key == 'D')) {
+        [self duplicate:nil];
+        return;
+    }
+    if (flags & ~NSEventModifierFlagShift) {
+        [super keyDown:e];
+        return;
+    }
+    if (some && isDeleteKey(e)) {
+        [self removeSelected:nil];
+        return;
+    }
+    if (some && key == '\r' && self.shapes[self.selected].kind == TextTool) {
+        [self editSelected:nil];
+        return;
+    }
+    int x = (key == NSRightArrowFunctionKey) - (key == NSLeftArrowFunctionKey),
+        y = (key == NSDownArrowFunctionKey) - (key == NSUpArrowFunctionKey),
+        step = flags ? 10 : 1;
+    if (some && (x || y)) {
+        [self replace:[self shift:self.shapes[self.selected] x:x * step y:y * step] run:@"nudge"];
+        return;
+    }
+    if (!self.onKey || !self.onKey(e))
+        [super keyDown:e];
+}
+// Escape puts a shape back, drops one being drawn, or clears the selection.
+- (void)cancelDrag {
+    if (self.adjusting && self.moved) {
+        self.shapes[self.selected] = self.origin;
+        [self.past removeLastObject];
+    } else if (!self.drawing)
+        self.selected = -1;
+    self.drawing = self.adjusting = NO;
+    [self select:self.selected];
+}
+- (NSMenu *)menuForEvent:(NSEvent *)e {
+    if (self.editor || self.drawing || self.adjusting || !self.image ||
+        !NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.area))
+        return nil;
+    [self select:[self shapeUnder:[self pixel:e]]];
+    [self.window makeFirstResponder:self];
+    NSMenu *menu = [NSMenu new];
+    void (^item)(NSString *, SEL) = ^(NSString *title, SEL action) {
+      [menu addItemWithTitle:title action:action keyEquivalent:@""].target = self;
+    };
+    if (self.selected < 0) {
+        if (NSEqualSizes(self.crop.size, self.image.size))
+            return nil;
+        item(@"Reset Crop", @selector(resetCrop:));
+        return menu;
+    }
+    int kind = self.shapes[self.selected].kind;
+    if (kind == TextTool)
+        item(@"Edit Text", @selector(editSelected:));
+    item(@"Duplicate", @selector(duplicate:));
+    if (!isEffect(kind)) {
+        item(@"Bring to Front", @selector(bringToFront:));
+        item(@"Send to Back", @selector(sendToBack:));
+    }
+    [menu addItem:NSMenuItem.separatorItem];
+    item(@"Delete Shape", @selector(removeSelected:));
+    return menu;
+}
 - (BOOL)isFlipped {
     return YES;
 }
+// The part of the image that is kept. Shapes stay in whole image coordinates.
+- (NSRect)crop {
+    for (NSUInteger i = 0; i < self.count; i++)
+        if (self.shapes[i].kind == CropTool)
+            return [self covered:self.shapes[i]];
+    return NSMakeRect(0, 0, self.image.size.width, self.image.size.height);
+}
+- (void)removeCrop {
+    for (NSInteger i = self.count - 1; i >= 0; i--)
+        if (self.shapes[i].kind == CropTool)
+            [self.marks replaceBytesInRange:NSMakeRange(i * sizeof(Shape), sizeof(Shape))
+                                  withBytes:NULL
+                                     length:0];
+}
+- (void)cropTo:(Shape)s {
+    [self remember:nil];
+    [self removeCrop];
+    [self.marks appendBytes:&s length:sizeof s];
+    [self select:-1];
+}
+- (void)resetCrop:(id)sender {
+    [self remember:nil];
+    [self removeCrop];
+    [self select:-1];
+}
 - (NSRect)area {
-    NSSize s = self.image.size;
+    NSSize s = self.crop.size;
     if (!s.width || !s.height)
         return NSZeroRect;
     CGFloat scale =
@@ -284,9 +734,11 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
 - (NSPoint)pixel:(NSEvent *)event {
     NSRect r = self.area;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    NSSize s = self.image.size;
-    return NSMakePoint(MAX(0, MIN(s.width - 1, (p.x - r.origin.x) * s.width / r.size.width)),
-                       MAX(0, MIN(s.height - 1, (p.y - r.origin.y) * s.height / r.size.height)));
+    NSRect c = self.crop;
+    double x = (p.x - r.origin.x) * c.size.width / r.size.width,
+           y = (p.y - r.origin.y) * c.size.height / r.size.height;
+    return NSMakePoint(c.origin.x + MAX(0, MIN(c.size.width - 1, x)),
+                       c.origin.y + MAX(0, MIN(c.size.height - 1, y)));
 }
 - (int)nextStep {
     int last = 0;
@@ -300,6 +752,16 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
 // Type directly on the image. The text lands exactly where it was typed.
 - (void)startText:(NSPoint)p {
     self.pending = (Shape){TextTool, p.x, MAX(0, p.y - self.size * .6), p.x, 0, self.color, self.size};
+    [self openEditor:@""];
+}
+- (void)editText:(NSInteger)index {
+    [self select:index]; // Also shows its color and size in the toolbar.
+    self.pending = self.shapes[index];
+    self.editing = index;
+    [self openEditor:labelText(self.pending, self.texts)];
+    [self.editor selectAll:nil];
+}
+- (void)openEditor:(NSString *)text {
     TextEditor *editor = [[TextEditor alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
     editor.delegate = self;
     editor.richText = NO;
@@ -317,10 +779,12 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     editor.finish = ^(BOOL keep) {
       keep ? [weak finishText] : [weak cancelText];
     };
+    editor.string = text;
     self.editor = editor;
     [self addSubview:editor];
     [self styleText];
     [self.window makeFirstResponder:editor];
+    [self changed];
 }
 // Follow the chosen color and size, the words so far and the window.
 - (void)styleText {
@@ -330,16 +794,15 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     s.color = self.color;
     s.size = self.size;
     self.pending = s;
-    NSRect r = self.area;
-    CGFloat scale = r.size.width / self.image.size.width;
+    CGFloat scale = self.scale;
+    NSPoint corner = [self viewPoint:NSMakePoint(s.x, s.y)];
     NSDictionary *style = textStyle(s.color, s.size * scale);
     self.editor.font = style[NSFontAttributeName];
     self.editor.textColor = self.editor.insertionPointColor = style[NSForegroundColorAttributeName];
     self.editor.typingAttributes = style;
     NSSize size = textSize(self.editor.string.length ? self.editor.string : @" ", s.size * scale);
     // Leave room for the caret and for a new, still empty line.
-    self.editor.frame = NSMakeRect(r.origin.x + s.x * scale, r.origin.y + s.y * scale,
-                                   size.width + s.size * scale, size.height + s.size * scale * 1.3);
+    self.editor.frame = NSMakeRect(corner.x, corner.y, size.width + s.size * scale, size.height + s.size * scale * 1.3);
     self.needsDisplay = YES;
 }
 - (void)textDidChange:(NSNotification *)note {
@@ -352,13 +815,14 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
 - (void)cancelText {
     TextEditor *editor = self.editor;
     self.editor = nil;
+    self.editing = -1;
     if (!editor)
         return;
     editor.delegate = nil;
     if (self.window.firstResponder == editor)
-        [self.window makeFirstResponder:nil];
+        [self.window makeFirstResponder:self];
     [editor removeFromSuperview];
-    self.needsDisplay = YES;
+    [self changed];
 }
 - (void)finishText {
     if (!self.editor)
@@ -367,10 +831,17 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
         [self.editor unmarkText];
     NSString *text = [self.editor.string copy];
     Shape s = self.pending;
+    NSInteger editing = self.editing;
     [self cancelText];
     if (![text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
-             .length)
+             .length) {
+        // Clearing the words of a placed text removes it.
+        if (editing >= 0) {
+            [self select:editing];
+            [self removeSelected:nil];
+        }
         return;
+    }
     NSUInteger index = [self.texts indexOfObject:text];
     if (index == NSNotFound) {
         index = self.texts.count;
@@ -379,7 +850,12 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     s.u = s.x;
     s.v = s.y;
     s.text = (int)index;
-    [self.marks appendBytes:&s length:sizeof s];
+    if (editing < 0) {
+        [self add:s];
+        return;
+    }
+    [self select:editing];
+    [self replace:s run:nil];
 }
 - (void)mouseDown:(NSEvent *)e {
     if (self.editor) {
@@ -389,14 +865,36 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
         if (typed)
             return;
     }
-    if (!NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.area))
+    [self.window makeFirstResponder:self];
+    int handle;
+    NSInteger shape;
+    if ([self grabs:e handle:&handle shape:&shape]) {
+        if (shape != self.selected)
+            [self select:shape];
+        if (handle < 0 && e.clickCount == 2 && self.shapes[shape].kind == TextTool) {
+            [self editText:shape];
+            return;
+        }
+        self.origin = self.shapes[shape];
+        self.grab = e.locationInWindow;
+        self.grabPixel = [self pixel:e];
+        self.handle = handle;
+        self.adjusting = YES;
+        self.moved = NO;
+        return;
+    }
+    [self select:-1];
+    if (self.tool == SelectTool ||
+        !NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.area))
         return;
     NSPoint p = [self pixel:e];
     if (self.tool == TextTool) {
         [self startText:p];
         return;
     }
-    self.pending = (Shape){self.tool, p.x, p.y, p.x, p.y, self.color};
+    self.pending = (Shape){self.tool, p.x, p.y, p.x, p.y, self.color,
+                           isStroke(self.tool) ? self.weight : 0, self.tool == PenTool ? -1 : 0};
+    self.stroke = [NSMutableData data];
     if (self.tool == StepTool) {
         Shape s = self.pending;
         s.size = self.size;
@@ -406,11 +904,43 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     }
     self.drawing = YES;
 }
+- (void)adjust:(NSEvent *)e {
+    NSPoint at = e.locationInWindow, p = [self pixel:e];
+    // A click that slips a little is still a click.
+    if (!self.moved && hypot(at.x - self.grab.x, at.y - self.grab.y) < 3)
+        return;
+    Shape s = self.origin;
+    if (self.handle < 0)
+        s = [self shift:s x:p.x - self.grabPixel.x y:p.y - self.grabPixel.y];
+    else {
+        // The opposite end stays where it is.
+        NSPoint fixed = handlePoint(s, self.handle ^ 1);
+        if (e.modifierFlags & NSEventModifierFlagShift)
+            p = constrain(fixed, p, isStraight(s.kind));
+        if ((int)p.x == (int)fixed.x && (int)p.y == (int)fixed.y)
+            return;
+        *(self.handle == 0 || self.handle == 3 ? &s.x : &s.u) = p.x;
+        *(self.handle == 0 || self.handle == 2 ? &s.y : &s.v) = p.y;
+    }
+    if (!self.moved)
+        [self remember:nil];
+    self.moved = YES;
+    self.shapes[self.selected] = s;
+    self.needsDisplay = YES;
+}
 - (void)mouseDragged:(NSEvent *)e {
+    if (self.adjusting)
+        [self adjust:e];
     if (!self.drawing)
         return;
     NSPoint p = [self pixel:e];
     Shape s = self.pending;
+    if (e.modifierFlags & NSEventModifierFlagShift && s.kind != StepTool && s.kind != PenTool)
+        p = constrain(NSMakePoint(s.x, s.y), p, isStraight(s.kind));
+    if (s.kind == PenTool && ((int)p.x != s.u || (int)p.y != s.v)) {
+        int point[] = {(int)p.x - s.x, (int)p.y - s.y};
+        [self.stroke appendBytes:point length:sizeof point];
+    }
     s.u = p.x;
     s.v = p.y;
     if (s.kind == StepTool) {
@@ -421,13 +951,33 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     self.needsDisplay = YES;
 }
 - (void)mouseUp:(NSEvent *)e {
+    if (self.adjusting) {
+        [self adjust:e];
+        self.adjusting = NO;
+        if (!self.moved && self.tool == TextTool && self.handle < 0 &&
+            !(e.modifierFlags & NSEventModifierFlagCommand))
+            [self editSelected:nil];
+        else
+            [self changed];
+        return;
+    }
     if (!self.drawing)
         return;
     [self mouseDragged:e];
     self.drawing = NO;
     Shape s = self.pending;
-    if (s.kind == StepTool || s.x != s.u || s.y != s.v)
-        [self.marks appendBytes:&s length:sizeof s];
+    if (s.kind == CropTool) {
+        // A slip is not a crop.
+        if (abs(s.x - s.u) >= 4 && abs(s.y - s.v) >= 4)
+            [self cropTo:s];
+    } else if (s.kind == PenTool) {
+        if (self.stroke.length) {
+            s.text = (int)self.paths.count;
+            [self.paths addObject:self.stroke];
+            [self add:s];
+        }
+    } else if (s.kind == StepTool || s.x != s.u || s.y != s.v)
+        [self add:s];
     self.needsDisplay = YES;
 }
 - (void)drawRect:(NSRect)dirty {
@@ -466,17 +1016,59 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     }
     if (self.drawing && isEffect(self.pending.kind)) {
         // Show the selection, since a blur can be hard to see over a plain background.
-        NSRect edge = [self covered:self.pending];
-        CGFloat scale = r.size.width / self.image.size.width;
-        edge = NSMakeRect(r.origin.x + edge.origin.x * scale, r.origin.y + edge.origin.y * scale,
-                          edge.size.width * scale, edge.size.height * scale);
+        NSRect edge = [self viewRect:[self covered:self.pending]];
         [NSColor.controlAccentColor setStroke];
         [NSBezierPath strokeRect:NSInsetRect(edge, .5, .5)];
     }
+    if (self.drawing && self.pending.kind == CropTool) {
+        NSRect keep = [self viewRect:[self covered:self.pending]];
+        NSBezierPath *shade = [NSBezierPath bezierPathWithRect:r];
+        [shade appendBezierPathWithRect:keep];
+        shade.windingRule = NSWindingRuleEvenOdd;
+        [[NSColor.blackColor colorWithAlphaComponent:.55] setFill];
+        [shade fill];
+        [NSColor.whiteColor setStroke];
+        [NSBezierPath strokeRect:NSInsetRect(keep, .5, .5)];
+    }
+    if (self.selected >= 0 && !self.editor)
+        [self drawSelection];
+}
+- (NSRect)viewRect:(NSRect)pixels {
+    NSPoint corner = [self viewPoint:pixels.origin];
+    return NSMakeRect(corner.x, corner.y, pixels.size.width * self.scale,
+                      pixels.size.height * self.scale);
+}
+// Only on screen. A white edge keeps it visible over any picture.
+- (void)drawSelection {
+    Shape s = self.shapes[self.selected];
+    // Boxes, arrows and lines show their own color, so only the handles are added.
+    if (!isStraight(s.kind) && s.kind != BoxTool) {
+        NSRect r = [self viewRect:[self boundsOf:s]];
+        NSBezierPath *edge =
+            [NSBezierPath bezierPathWithRect:handleCount(s.kind) ? r : NSInsetRect(r, -3, -3)];
+        edge.lineWidth = 3;
+        [[NSColor.whiteColor colorWithAlphaComponent:.8] setStroke];
+        [edge stroke];
+        edge.lineWidth = 1;
+        [NSColor.controlAccentColor setStroke];
+        [edge stroke];
+    }
+    for (int i = 0; i < handleCount(s.kind); i++) {
+        NSPoint p = [self viewPoint:handlePoint(s, i)];
+        NSBezierPath *dot =
+            [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(p.x - 4.5, p.y - 4.5, 9, 9)];
+        dot.lineWidth = 2;
+        [NSColor.whiteColor setFill];
+        [dot fill];
+        [NSColor.controlAccentColor setStroke];
+        [dot stroke];
+    }
 }
 - (void)drawImage:(NSRect)r {
+    NSRect c = self.crop;
+    c.origin.y = self.image.size.height - NSMaxY(c); // Images count from the bottom.
     [self.image drawInRect:r
-                  fromRect:NSZeroRect
+                  fromRect:c
                  operation:NSCompositingOperationSourceOver
                   fraction:1
             respectFlipped:YES
@@ -485,7 +1077,8 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
 - (void)scaleTo:(NSRect)r {
     NSAffineTransform *t = [NSAffineTransform transform];
     [t translateXBy:r.origin.x yBy:r.origin.y];
-    [t scaleBy:r.size.width / self.image.size.width];
+    [t scaleBy:r.size.width / self.crop.size.width];
+    [t translateXBy:-self.crop.origin.x yBy:-self.crop.origin.y];
     [t concat];
 }
 // Saved shapes, then the one being drawn.
@@ -535,11 +1128,13 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     [self scaleTo:all];
     [self drawRedactions];
     [self drawMarks];
-    CGFloat scale = w / self.image.size.width;
+    NSRect crop = self.crop;
+    CGFloat scale = w / crop.size.width;
     for (NSUInteger i = 0; i < self.shapeCount; i++) {
         if ([self shapeAt:i].kind != BlurTool)
             continue;
         NSRect b = [self covered:[self shapeAt:i]];
+        b = NSOffsetRect(b, -crop.origin.x, -crop.origin.y);
         // 16 image pixels, the strength studio.rs exports.
         blurArea(c,
                  CGRectMake(b.origin.x * scale, h - NSMaxY(b) * scale, b.size.width * scale,
@@ -555,29 +1150,52 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
 - (void)drawMarks {
     for (NSUInteger i = 0; i < self.shapeCount; i++) {
         Shape s = [self shapeAt:i];
-        if (isEffect(s.kind))
+        if (isEffect(s.kind) || s.kind == CropTool || i == self.editing)
             continue;
         if (isLabel(s.kind)) {
             drawLabel(s, labelText(s, self.texts));
             continue;
         }
         NSRect rect = NSMakeRect(MIN(s.x, s.u), MIN(s.y, s.v), abs(s.x - s.u), abs(s.y - s.v));
+        if (s.kind == HighlightTool) {
+            [[shapeColor(s.color) colorWithAlphaComponent:98 / 255.] setFill];
+            NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
+            continue;
+        }
         NSBezierPath *p = [NSBezierPath bezierPath];
+        p.lineWidth = s.size;
+        p.lineCapStyle = NSLineCapStyleRound;
+        p.lineJoinStyle = NSLineJoinStyleRound;
+        [shapeColor(s.color) set];
         if (s.kind == ArrowTool) {
+            double length = MAX(1, hypot(s.u - s.x, s.v - s.y)), head = arrowHead(s);
+            double x = (s.u - s.x) / length, y = (s.v - s.y) / length;
+            NSPoint (^behind)(double, double) = ^NSPoint(double depth, double side) {
+              return NSMakePoint(s.u - x * depth - y * side, s.v - y * depth + x * side);
+            };
+            double wing = head * .42, back = head * .72 + wing * .67;
+            NSBezierPath *tip = [NSBezierPath bezierPath];
+            [tip moveToPoint:NSMakePoint(s.u, s.v)];
+            [tip lineToPoint:behind(back, wing)];
+            [tip lineToPoint:behind(head * .72, 0)];
+            [tip lineToPoint:behind(back, -wing)];
+            [tip closePath];
+            [tip fill];
+            [p moveToPoint:NSMakePoint(s.x, s.y)];
+            [p lineToPoint:behind(head * .75, 0)];
+        } else if (s.kind == LineTool) {
             [p moveToPoint:NSMakePoint(s.x, s.y)];
             [p lineToPoint:NSMakePoint(s.u, s.v)];
-            double angle = atan2(s.v - s.y, s.u - s.x);
-            for (int side = -1; side <= 1; side += 2) {
-                [p moveToPoint:NSMakePoint(s.u, s.v)];
-                [p lineToPoint:NSMakePoint(s.u - 20 * cos(angle + side * .5),
-                                           s.v - 20 * sin(angle + side * .5))];
-            }
+        } else if (s.kind == PenTool) {
+            NSData *path = [self pathOf:s];
+            const int(*points)[2] = path.bytes;
+            [p moveToPoint:NSMakePoint(s.x, s.y)];
+            for (NSUInteger k = 0; k < path.length / sizeof *points; k++)
+                [p lineToPoint:NSMakePoint(s.x + points[k][0], s.y + points[k][1])];
         } else if (s.kind == BoxTool)
             [p appendBezierPathWithRect:rect];
         else
             [p appendBezierPathWithOvalInRect:rect];
-        p.lineWidth = 4;
-        [shapeColor(s.color) setStroke];
         [p stroke];
     }
     [self drawRedactions];
@@ -621,6 +1239,11 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
 @property NSArray<Swatch *> *swatches;
 @property NSColorWell *well;
 @property NSPopUpButton *sizes;
+@property NSSegmentedControl *tools;
+@property NSButton *undoButton, *redoButton;
+// What the next shape gets. Highlights keep their own color.
+@property uint32_t ink, marker;
+@property NSInteger textIndex, strokeIndex;
 @property BOOL testing;
 @property NSSegmentedControl *layout;
 @property NSArray<NSView *> *editorViews;
@@ -645,7 +1268,8 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     self.noted = NSDate.date;
 }
 - (BOOL)held {
-    return self.canvas.marks.length || self.saved.length || self.canvas.editor;
+    return self.canvas.marks.length || self.saved.length || self.canvas.editor ||
+           self.canvas.past.count || self.canvas.future.count;
 }
 - (BOOL)dirty {
     return self.held && ![self.canvas.marks isEqual:self.saved ?: NSData.data];
@@ -701,12 +1325,8 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     self.saveButton.enabled = image && png;
     self.saveButton.toolTip = png ? @"Save your changes to this screenshot (⌘S)"
                                   : @"Photos keep their original. Use Save Copy.";
-    [self.canvas cancelText];
+    [self.canvas reset];
     self.canvas.image = image;
-    self.canvas.marks = [NSMutableData data];
-    self.canvas.texts = [NSMutableArray array];
-    self.canvas.drawing = NO;
-    self.canvas.needsDisplay = YES;
     self.current = url;
     [self updatePin];
     self.loaded = [NSFileManager.defaultManager attributesOfItemAtPath:url.path error:nil]
@@ -761,39 +1381,133 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
         ![self.current isEqual:self.files[row]])
         [self load:self.files[row]];
 }
+// The order and keys follow Windows.
+static const struct {
+    int tool;
+    __unsafe_unretained NSString *name, *symbol, *tip;
+    unichar key;
+} toolbar[] = {
+    {SelectTool, @"Select", @"cursorarrow", @"Move, resize or change a shape", 'v'},
+    {ArrowTool, @"Arrow", @"arrow.up.right", @"Arrow", 'a'},
+    {BoxTool, @"Box", @"rectangle", @"Box", 'r'},
+    {CircleTool, @"Circle", @"circle", @"Circle", 'o'},
+    {TextTool, @"Text", @"textformat", @"Text. Click the image and type", 't'},
+    {StepTool, @"Step", @"1.circle", @"Step. Number a guide, one click each", 'n'},
+    {LineTool, @"Line", @"line.diagonal", @"Line", 'l'},
+    {PenTool, @"Pen", @"scribble", @"Pen. Draw freehand", 'p'},
+    {HighlightTool, @"Highlight", @"highlighter", @"Highlight", 'h'},
+    {BlurTool, @"Blur", @"drop.fill", @"Blur. Use Redact for private details", 'u'},
+    {RedactTool, @"Redact", @"rectangle.fill", @"Redact. Cover private details with solid black", 'x'},
+    {CropTool, @"Crop", @"crop", @"Crop. Drag over the part to keep", 'k'}};
+enum { toolCount = sizeof toolbar / sizeof *toolbar };
 - (void)tool:(NSSegmentedControl *)s {
+    [self useTool:toolbar[s.selectedSegment].tool];
+}
+- (void)useTool:(int)tool {
     [self.canvas finishText];
-    self.canvas.tool = (int)s.selectedSegment;
-    self.sizes.enabled = isLabel(self.canvas.tool);
-    if (self.canvas.tool == TextTool)
+    self.canvas.tool = tool;
+    for (int i = 0; i < toolCount; i++)
+        if (toolbar[i].tool == tool)
+            self.tools.selectedSegment = i;
+    if (tool == SelectTool)
+        [self note:@"Drag a shape to move it. Double-click text to edit it."];
+    else if (tool == TextTool)
         [self note:@"Click the image and type. Click away when you’re done."];
-    else if (self.canvas.tool == StepTool)
+    else if (tool == StepTool)
         [self note:@"Click to place the next number."];
+    else if (tool == CropTool)
+        [self note:@"Drag over the part to keep. Undo brings the rest back."];
+    [self.canvas select:-1];
+}
+// Keys the canvas or the list of pictures did not use.
+- (BOOL)key:(NSEvent *)e {
+    NSString *text = e.charactersIgnoringModifiers.lowercaseString;
+    if (self.canvas.hidden || !self.canvas.image || !text.length ||
+        e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                           NSEventModifierFlagOption))
+        return NO;
+    unichar key = [text characterAtIndex:0];
+    for (int i = 0; i < toolCount; i++)
+        if (toolbar[i].key == key) {
+            [self useTool:toolbar[i].tool];
+            return YES;
+        }
+    return NO;
+}
+// Show what the selection or the next shape uses.
+- (void)syncControls {
+    Canvas *canvas = self.canvas;
+    int kind = canvas.tool;
+    if (canvas.selected >= 0) {
+        Shape s = canvas.shapes[canvas.selected];
+        kind = s.kind;
+        if (!canvas.editor && !isEffect(kind))
+            [self showColor:s.color];
+        for (int i = 0; i < 4 && !canvas.editor; i++)
+            if ((isLabel(kind) ? textSizes : strokeSizes)[i] == s.size)
+                [self.sizes selectItemAtIndex:i];
+    } else if (!canvas.editor) {
+        [self showColor:kind == HighlightTool ? self.marker : self.ink];
+        [self.sizes selectItemAtIndex:isLabel(kind) ? self.textIndex : self.strokeIndex];
+    }
+    // Text being typed keeps its own size, and placed text brings its own when it opens.
+    if (!canvas.editor)
+        canvas.size = canvas.selected >= 0 && isLabel(kind) ? canvas.shapes[canvas.selected].size
+                                                            : textSizes[self.textIndex];
+    canvas.weight = strokeSizes[self.strokeIndex];
+    self.sizes.enabled = isLabel(kind) || isStroke(kind);
     for (Swatch *swatch in self.swatches) {
-        swatch.enabled = !isEffect(self.canvas.tool);
+        swatch.enabled = !isEffect(kind) && kind != CropTool;
         swatch.needsDisplay = YES;
     }
-    self.well.enabled = !isEffect(self.canvas.tool);
+    self.well.enabled = !isEffect(kind) && kind != CropTool;
+    self.undoButton.enabled = canvas.editor || canvas.past.count;
+    self.redoButton.enabled = !canvas.editor && canvas.future.count;
 }
-// Applies to the next shape. Shapes already drawn keep theirs.
-- (void)useColor:(uint32_t)color {
+- (void)showColor:(uint32_t)color {
     self.canvas.color = color;
-    [self.canvas styleText];
     for (Swatch *swatch in self.swatches) {
         swatch.chosen = swatch.color == color;
         swatch.accessibilityValue = @(swatch.chosen);
         swatch.needsDisplay = YES;
     }
-    self.well.color = shapeColor(color);
+    if (shapeValue(self.well.color) != color)
+        self.well.color = shapeColor(color);
+}
+// The selection decides what a control changes, and without one the tool does.
+- (int)target {
+    Canvas *canvas = self.canvas;
+    return canvas.selected >= 0 ? canvas.shapes[canvas.selected].kind : canvas.tool;
+}
+- (void)keep:(NSInteger)value as:(NSString *)key {
     if (!self.testing)
-        [NSUserDefaults.standardUserDefaults setInteger:color forKey:@"ShapeColor"];
+        [NSUserDefaults.standardUserDefaults setInteger:value forKey:key];
+}
+// Applies to the text being typed or the selection, and to the next shape.
+- (void)useColor:(uint32_t)color run:(NSString *)run {
+    BOOL marker = self.target == HighlightTool;
+    marker ? (self.marker = color) : (self.ink = color);
+    [self keep:color as:marker ? @"HighlightColor" : @"ShapeColor"];
+    [self showColor:color];
+    if (self.canvas.editor)
+        [self.canvas styleText];
+    else
+        [self.canvas recolor:color run:run];
+}
+- (void)useColor:(uint32_t)color {
+    [self useColor:color run:nil];
 }
 - (void)useSize:(NSInteger)index {
+    BOOL label = isLabel(self.target);
+    label ? (self.textIndex = index) : (self.strokeIndex = index);
+    [self keep:index as:label ? @"TextSize" : @"StrokeSize"];
     [self.sizes selectItemAtIndex:index];
-    self.canvas.size = textSizes[index];
-    [self.canvas styleText];
-    if (!self.testing)
-        [NSUserDefaults.standardUserDefaults setInteger:index forKey:@"TextSize"];
+    if (self.canvas.editor) {
+        self.canvas.size = textSizes[index];
+        [self.canvas styleText];
+    } else
+        [self.canvas resizeSelected:index];
+    [self syncControls];
 }
 - (void)pickSize:(NSPopUpButton *)sizes {
     [self useSize:sizes.indexOfSelectedItem];
@@ -801,18 +1515,19 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
 - (void)pickSwatch:(Swatch *)swatch {
     [self useColor:swatch.color];
 }
+// The color panel reports every step of a drag.
 - (void)pickColor:(NSColorWell *)well {
-    [self useColor:shapeValue(well.color)];
+    [self useColor:shapeValue(well.color) run:@"color"];
 }
 - (void)undo:(id)sender {
-    if (self.canvas.editor) {
+    if (self.canvas.editor)
         [self.canvas cancelText];
-        return;
-    }
-    if (self.canvas.marks.length) {
-        self.canvas.marks.length -= sizeof(Shape);
-        self.canvas.needsDisplay = YES;
-    }
+    else
+        [self.canvas travel:NO];
+}
+- (void)redo:(id)sender {
+    if (!self.canvas.editor)
+        [self.canvas travel:YES];
 }
 - (BOOL)unchangedOnDisk {
     NSDate *date = [NSFileManager.defaultManager attributesOfItemAtPath:self.current.path error:nil]
@@ -824,10 +1539,10 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     if (!self.canvas.image)
         return nil;
     // An untouched screenshot keeps its exact file contents.
-    if (self.isPNG && !self.held && self.unchangedOnDisk)
+    if (self.isPNG && !self.canvas.marks.length && !self.saved.length && self.unchangedOnDisk)
         return [NSData dataWithContentsOfURL:self.current];
     render([self.canvas.image CGImageForProposedRect:NULL context:nil hints:nil],
-           self.canvas.marks, self.canvas.texts);
+           self.canvas.marks, self.canvas.texts, self.canvas.paths);
     NSData *result = output;
     output = nil;
     if (!result)
@@ -952,7 +1667,7 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
             next = [gone containsObject:self.files[i]] ? nil : self.files[i];
         for (NSUInteger i = row; row != NSNotFound && i > 0 && !next; i--)
             next = [gone containsObject:self.files[i - 1]] ? nil : self.files[i - 1];
-        self.canvas.marks = [NSMutableData data];
+        [self.canvas reset];
         self.saved = nil;
         self.current = next;
     }
@@ -1145,22 +1860,44 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     [root addSubview:self.gridScroll];
     self.canvas = [[Canvas alloc] initWithFrame:NSMakeRect(190, 34, 770, 500)];
     self.canvas.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    self.canvas.onChange = ^{
+      [owner syncControls];
+    };
+    self.canvas.onKey = ^BOOL(NSEvent *event) {
+      unichar key = event.charactersIgnoringModifiers.length
+                        ? [event.charactersIgnoringModifiers characterAtIndex:0]
+                        : 0;
+      // With nothing selected, the arrow keys go through the pictures.
+      if (key == NSUpArrowFunctionKey || key == NSDownArrowFunctionKey) {
+          [owner.table keyDown:event];
+          return YES;
+      }
+      return [owner key:event];
+    };
+    self.table.onKey = ^BOOL(NSEvent *event) {
+      return [owner key:event];
+    };
     [root addSubview:self.canvas];
+    NSMutableArray *symbols = [NSMutableArray array];
+    for (int i = 0; i < toolCount; i++)
+        [symbols addObject:[NSImage imageWithSystemSymbolName:toolbar[i].symbol
+                                     accessibilityDescription:toolbar[i].name]];
     NSSegmentedControl *tools =
-        [NSSegmentedControl segmentedControlWithLabels:@[ @"Arrow", @"Box", @"Circle", @"Blur", @"Redact", @"Text", @"Step" ]
+        [NSSegmentedControl segmentedControlWithImages:symbols
                                           trackingMode:NSSegmentSwitchTrackingSelectOne
                                                 target:self
                                                 action:@selector(tool:)];
-    tools.selectedSegment = 0;
-    [tools setToolTip:@"Soften part of the image. Use Redact for private details." forSegment:BlurTool];
-    [tools setToolTip:@"Cover private details with a solid black block" forSegment:RedactTool];
-    [tools setToolTip:@"Click the image and type" forSegment:TextTool];
-    [tools setToolTip:@"Number the steps of a guide, one click each" forSegment:StepTool];
+    for (int i = 0; i < toolCount; i++) {
+        NSString *key = [NSString stringWithCharacters:&toolbar[i].key length:1].uppercaseString;
+        [tools setToolTip:[NSString stringWithFormat:@"%@ (%@)", toolbar[i].tip, key] forSegment:i];
+        [tools setWidth:30 forSegment:i];
+    }
+    self.tools = tools;
     self.sizes = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     [self.sizes addItemsWithTitles:@[ @"S", @"M", @"L", @"XL" ]];
     self.sizes.target = self;
     self.sizes.action = @selector(pickSize:);
-    self.sizes.toolTip = self.sizes.accessibilityLabel = @"Text size";
+    self.sizes.toolTip = self.sizes.accessibilityLabel = @"Line or text size";
     self.sizes.enabled = NO;
     NSMutableArray *swatches = [NSMutableArray array];
     for (int i = 0; i < paletteCount; i++) {
@@ -1185,15 +1922,20 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     NSStackView *drawing = [NSStackView stackViewWithViews:@[ tools, colors, self.sizes ]];
     drawing.spacing = 12;
     drawing.frame = NSMakeRect(210, 537, drawing.fittingSize.width, 34);
+    drawing.translatesAutoresizingMaskIntoConstraints = YES;
     drawing.autoresizingMask = NSViewMinYMargin;
     [root addSubview:drawing];
-    NSNumber *color = testing ? nil : [NSUserDefaults.standardUserDefaults objectForKey:@"ShapeColor"];
-    BOOL known = [color isKindOfClass:NSNumber.class] && color.integerValue >= 0 &&
-                 color.integerValue <= 0xffffff;
-    [self useColor:known ? color.unsignedIntValue : palette[0].color];
-    NSNumber *size = testing ? nil : [NSUserDefaults.standardUserDefaults objectForKey:@"TextSize"];
-    known = [size isKindOfClass:NSNumber.class] && size.integerValue >= 0 && size.integerValue < 4;
-    [self useSize:known ? size.integerValue : 1];
+    NSInteger (^stored)(NSString *, NSInteger, NSInteger) =
+        ^NSInteger(NSString *key, NSInteger limit, NSInteger fallback) {
+          NSNumber *n = testing ? nil : [NSUserDefaults.standardUserDefaults objectForKey:key];
+          return [n isKindOfClass:NSNumber.class] && n.integerValue >= 0 && n.integerValue <= limit
+                     ? n.integerValue
+                     : fallback;
+        };
+    self.ink = (uint32_t)stored(@"ShapeColor", 0xffffff, palette[0].color);
+    self.marker = (uint32_t)stored(@"HighlightColor", 0xffffff, 0xffd82d);
+    self.textIndex = stored(@"TextSize", 3, 1);
+    self.strokeIndex = stored(@"StrokeSize", 3, 1);
     self.pinButton = [NSButton buttonWithTitle:@"Pin" target:self action:@selector(pin:)];
     self.pinButton.enabled = NO;
     self.layout = layoutSwitch(self, @selector(switchLayout:), @"Editor", @"sidebar.left");
@@ -1209,18 +1951,24 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     self.saveButton.enabled = NO;
     self.selectAll = button(@"Select All", @selector(toggleSelection:), @"", nil);
     self.selectAll.target = self.grid;
-    NSButton *undo = button(@"Undo", @selector(undo:), @"z", @"Undo the last shape (⌘Z)");
+    NSButton *undo = button(@"Undo", @selector(undo:), @"z", @"Undo (⌘Z)");
+    NSButton *redo = button(@"Redo", @selector(redo:), @"Z", @"Redo (⇧⌘Z)");
+    redo.keyEquivalentModifierMask |= NSEventModifierFlagShift;
+    self.undoButton = undo;
+    self.redoButton = redo;
     NSButton *copy = button(@"Copy", @selector(copyImage:), @"c", @"Copy the image (⌘C)");
     NSButton *saveCopy = button(@"Save Copy", @selector(saveCopy:), @"", @"Keep the original");
     NSButton *delete = button(@"Delete", @selector(removeSelected:), @"\b", @"Move to Trash (⌘⌫)");
-    self.editorViews = @[ drawing, self.pinButton, undo, copy, self.saveButton, saveCopy ];
+    self.editorViews = @[ drawing, self.pinButton, undo, redo, copy, self.saveButton, saveCopy ];
     NSStackView *bar = [NSStackView stackViewWithViews:@[
-        self.layout, self.pinButton, undo, copy, self.saveButton, saveCopy, self.selectAll,
+        self.layout, self.pinButton, undo, redo, copy, self.saveButton, saveCopy, self.selectAll,
         delete
     ]];
     bar.frame = NSMakeRect(210, 575, 740, 34);
+    bar.translatesAutoresizingMaskIntoConstraints = YES;
     bar.autoresizingMask = NSViewMinYMargin;
     self.bar = bar;
+    [self useTool:ArrowTool];
     [root addSubview:bar];
     self.status = [NSTextField labelWithString:@""];
     self.status.frame = NSMakeRect(210, 8, 700, 22);
@@ -1246,8 +1994,7 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     [self refresh];
     if (testing) {
         BOOL passed = [self exerciseStudio] && [self exercisePhotos] && [self exerciseEffects] &&
-                      [self exerciseText] &&
-                      [self exerciseLibrary];
+                      [self exerciseText] && [self exerciseSelect] && [self exerciseLibrary];
         [NSFileManager.defaultManager removeItemAtURL:self.folder error:nil];
         puts(passed ? "Studio fixture passed" : "Studio fixture failed");
         exit(passed ? 0 : 1);
@@ -1262,7 +2009,19 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     [NSApp activateIgnoringOtherApps:YES];
 }
 - (BOOL)exerciseStudio {
-    [self.window.contentView layoutSubtreeIfNeeded];
+    // The toolbars keep their place under the title when the window changes size.
+    NSSize size = self.window.contentView.frame.size;
+    for (int i = 0; i < 3; i++) {
+        NSSize other = i == 0 ? NSMakeSize(960, 420) : i == 1 ? NSMakeSize(1400, 900) : size;
+        [self.window setContentSize:other];
+        [self.window.contentView layoutSubtreeIfNeeded];
+        if (other.height - NSMaxY(self.bar.frame) > 20 || NSMaxY(self.bar.frame) > other.height ||
+            NSMinY(self.editorViews[0].frame) < NSMaxY(self.canvas.frame) ||
+            NSMaxY(self.editorViews[0].frame) > NSMinY(self.bar.frame)) {
+            printf("Toolbar lost its place at %s\n", NSStringFromSize(other).UTF8String);
+            return NO;
+        }
+    }
     if (self.files.count != 1 || !self.canvas.image || !thumbnail(self.current))
         return NO;
     NSURL *original = self.current;
@@ -1284,7 +2043,7 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
                                     pressure:1];
         };
     for (int i = 0; i < 4; i++) {
-        self.canvas.tool = i % 3;
+        [self useTool:i % 3];
         [self.canvas mouseDown:event(NSEventTypeLeftMouseDown, 10, 10)];
         [self.canvas mouseDragged:event(NSEventTypeLeftMouseDragged, 40, 30)];
         [self.canvas mouseUp:event(NSEventTypeLeftMouseUp, 70, 60)];
@@ -1370,8 +2129,8 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
                   fabs(top.greenComponent - expected.greenComponent) < .03 &&
                   fabs(top.blueComponent - expected.blueComponent) < .03 &&
                   bottom.redComponent > .97 && bottom.blueComponent > .97;
-        Shape box = {BoxTool, 20, 100, 100, 160, palette[0].color};
-        [self.canvas.marks appendBytes:&box length:sizeof box];
+        Shape box = {BoxTool, 20, 100, 100, 160, palette[0].color, 4};
+        [self.canvas add:box];
         passed &= !self.saveButton.enabled && ![self writeInPlace];
         [self saveCopy:nil];
         NSBitmapImageRep *edited =
@@ -1417,26 +2176,23 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     [[shot representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
         writeToURL:[self.folder URLByAppendingPathComponent:@"Stripes.png"]
         atomically:NO];
-    self.canvas.marks = [NSMutableData data];
+    [self.canvas reset];
     [self openFile:@"Stripes.png"];
-    NSSegmentedControl *tools = [NSSegmentedControl new];
-    tools.segmentCount = 7;
-    tools.selectedSegment = BoxTool;
-    [self tool:tools];
+    [self useTool:BoxTool];
     [self.swatches[4] performClick:nil];
     BOOL passed = self.canvas.color == 0x2068de && self.swatches[4].chosen &&
                   !self.swatches[0].chosen && shapeValue(self.well.color) == 0x2068de;
     self.well.color = shapeColor(0x12ab34);
     [self pickColor:self.well];
     passed &= self.canvas.color == 0x12ab34 && !self.swatches[4].chosen;
-    tools.selectedSegment = BlurTool;
-    [self tool:tools];
+    [self useTool:BlurTool];
     passed &= !self.swatches[0].enabled && !self.well.enabled;
-    Shape shapes[] = {{BoxTool, 20, 20, 120, 100, 0x2068de},
-                      {BoxTool, 20, 130, 120, 220, 0x1b9d63},
+    Shape shapes[] = {{BoxTool, 20, 20, 120, 100, 0x2068de, 4},
+                      {BoxTool, 20, 130, 120, 220, 0x1b9d63, 4},
                       {BlurTool, 160, 20, 270, 220, 0},
                       {RedactTool, 399, 239, 300, 120, 0}};
-    [self.canvas.marks appendBytes:shapes length:sizeof shapes];
+    for (int i = 0; i < 4; i++)
+        [self.canvas add:shapes[i]];
     // Read both as sRGB, whatever the display uses.
     NSData * (^pixels)(CGImageRef) = ^NSData *(CGImageRef image) {
       size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
@@ -1483,9 +2239,8 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
                    at(seen, points[i][0], points[i][1], scale));
             passed = NO;
         }
-    self.canvas.marks = [NSMutableData data];
-    tools.selectedSegment = ArrowTool;
-    [self tool:tools];
+    [self.canvas reset];
+    [self useTool:ArrowTool];
     [self useColor:palette[0].color];
     if (!passed)
         puts("Effects check failed");
@@ -1514,10 +2269,7 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
         atomically:NO];
     [self openFile:@"Blank.png"];
     Canvas *canvas = self.canvas;
-    NSSegmentedControl *tools = [NSSegmentedControl new];
-    tools.segmentCount = 7;
-    tools.selectedSegment = TextTool;
-    [self tool:tools];
+    [self useTool:TextTool];
     NEED(self.sizes.enabled && self.swatches[0].enabled && canvas.size == 36);
     void (^click)(double, double) = ^(double x, double y) {
       NSRect area = canvas.area;
@@ -1624,8 +2376,7 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     [canvas.editor insertText:@"Kept" replacementRange:NSMakeRange(0, 0)];
     NEED(press(@"\r") && !canvas.editor && count() == 2);
     // Steps count up, and Undo gives the number back.
-    tools.selectedSegment = StepTool;
-    [self tool:tools];
+    [self useTool:StepTool];
     for (int i = 1; i <= 3; i++) {
         click(500 + 90 * i, 60);
         NEED(last().kind == StepTool && last().text == i);
@@ -1636,7 +2387,7 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     // A step in the corner, and redaction over text.
     click(799, 479);
     Shape cover = {RedactTool, 60, 300, 120, 340, 0};
-    [canvas.marks appendBytes:&cover length:sizeof cover];
+    [canvas add:cover];
     // Compare the file and the canvas at the file's size.
     NSData * (^pixels)(CGImageRef) = ^NSData *(CGImageRef image) {
       NSMutableData *data = [NSMutableData dataWithLength:200 * 120 * 4];
@@ -1665,19 +2416,354 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     NEED(ink > 500 && difference / file.length < 1.5);
     NEED(shapeValue([saved colorAtX:90 y:320]) == 0);
     // Typing left open is saved too, and the next image starts clean.
-    tools.selectedSegment = TextTool;
-    [self tool:tools];
+    [self useTool:TextTool];
     NSUInteger before = count();
     click(300, 400);
     [canvas.editor insertText:@"Late" replacementRange:NSMakeRange(0, 0)];
     NEED([self writeInPlace] && count() == before + 1 && !self.dirty);
     [self openFile:@"Stripes.png"];
     NEED(!count() && !canvas.texts.count && !canvas.editor);
-    tools.selectedSegment = ArrowTool;
-    [self tool:tools];
+    [self useTool:ArrowTool];
     [self useColor:palette[0].color];
     [self useSize:1];
-    NEED(!self.sizes.enabled);
+#undef NEED
+    return YES;
+}
+// Moving, resizing, editing and removing placed shapes with real events, then the saved file.
+- (BOOL)exerciseSelect {
+#define NEED(ok)                                                                                   \
+    if (!(ok)) {                                                                                   \
+        printf("Select check failed: %s\n", #ok);                                                  \
+        return NO;                                                                                 \
+    }
+    [self openFile:@"Blank.png"]; // 800 by 480
+    Canvas *canvas = self.canvas;
+    NSData *untouched = [NSData dataWithContentsOfURL:self.current];
+    NSEvent * (^event)(NSEventType, double, double, int, NSEventModifierFlags) =
+        ^NSEvent *(NSEventType type, double x, double y, int clicks, NSEventModifierFlags flags) {
+          NSPoint p = [canvas viewPoint:NSMakePoint(x + .5, y + .5)];
+          return [NSEvent mouseEventWithType:type
+                                    location:[canvas convertPoint:p toView:nil]
+                               modifierFlags:flags
+                                   timestamp:0
+                                windowNumber:self.window.windowNumber
+                                     context:nil
+                                 eventNumber:0
+                                  clickCount:clicks
+                                    pressure:1];
+        };
+    void (^drag)(double, double, double, double, NSEventModifierFlags) =
+        ^(double x, double y, double u, double v, NSEventModifierFlags flags) {
+          [canvas mouseDown:event(NSEventTypeLeftMouseDown, x, y, 1, flags)];
+          [canvas mouseDragged:event(NSEventTypeLeftMouseDragged, (x + u) / 2, (y + v) / 2, 1, flags)];
+          [canvas mouseUp:event(NSEventTypeLeftMouseUp, u, v, 1, flags)];
+        };
+    void (^click)(double, double, int) = ^(double x, double y, int clicks) {
+      for (int i = 1; i <= clicks && !canvas.editor; i++) {
+          [canvas mouseDown:event(NSEventTypeLeftMouseDown, x, y, i, 0)];
+          if (!canvas.editor)
+              [canvas mouseUp:event(NSEventTypeLeftMouseUp, x, y, i, 0)];
+      }
+    };
+    void (^press)(unichar, NSEventModifierFlags) = ^(unichar key, NSEventModifierFlags flags) {
+      NSString *text = [NSString stringWithCharacters:&key length:1];
+      [canvas keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown
+                                                  location:NSZeroPoint
+                                             modifierFlags:flags
+                                                 timestamp:0
+                                              windowNumber:self.window.windowNumber
+                                                   context:nil
+                                                characters:text
+                               charactersIgnoringModifiers:text
+                                                 isARepeat:NO
+                                                   keyCode:0]];
+    };
+    BOOL (^at)(NSUInteger, int, int, int, int) = ^BOOL(NSUInteger i, int x, int y, int u, int v) {
+      Shape s = canvas.shapes[i];
+      // Screen points round to the nearest image pixel.
+      BOOL ok = abs(s.x - x) <= 1 && abs(s.y - y) <= 1 && abs(s.u - u) <= 1 && abs(s.v - v) <= 1;
+      if (!ok)
+          printf("Shape %lu is at %d,%d %d,%d\n", i, s.x, s.y, s.u, s.v);
+      return ok;
+    };
+    NEED(canvas.count == 0 && !self.undoButton.enabled && !self.redoButton.enabled);
+    // A shape is selected once drawn. Its corner resizes it with the drawing tool still chosen.
+    [self useTool:BoxTool];
+    drag(100, 100, 300, 200, 0);
+    NEED(canvas.count == 1 && canvas.selected == 0 && at(0, 100, 100, 300, 200));
+    drag(300, 200, 340, 240, 0);
+    NEED(canvas.count == 1 && at(0, 100, 100, 340, 240));
+    drag(340, 100, 320, 120, 0);
+    NEED(canvas.count == 1 && at(0, 100, 120, 320, 240));
+    // So does its line. The empty middle still draws.
+    drag(200, 120, 220, 110, 0);
+    NEED(canvas.count == 1 && at(0, 120, 110, 340, 230));
+    drag(200, 150, 260, 200, 0);
+    NEED(canvas.count == 2 && canvas.selected == 1);
+    [self undo:nil];
+    NEED(canvas.count == 1 && canvas.selected == -1);
+    // Undo and redo cover each step.
+    [self undo:nil];
+    NEED(at(0, 100, 120, 320, 240));
+    [self undo:nil];
+    [self undo:nil];
+    NEED(at(0, 100, 100, 300, 200) && self.undoButton.enabled);
+    [self undo:nil];
+    NEED(canvas.count == 0 && !self.undoButton.enabled && !self.dirty);
+    NEED([self.png isEqual:untouched]);
+    // A new screenshot refreshes the list. It must not cost the undone shapes.
+    [self refresh];
+    for (int i = 0; i < 4; i++)
+        [self redo:nil];
+    NEED(canvas.count == 1 && at(0, 120, 110, 340, 230));
+    // Select moves a shape by its middle, and it stops at the edge of the image.
+    [self useTool:SelectTool];
+    click(200, 170, 1);
+    NEED(canvas.selected == 0 && canvas.past.count == 4);
+    drag(200, 170, 799, 479, 0);
+    NEED(at(0, 579, 359, 799, 479) && self.png);
+    drag(700, 420, 0, 0, 0);
+    NEED(at(0, 0, 0, 220, 120));
+    click(600, 400, 1);
+    NEED(canvas.selected == -1 && canvas.count == 1);
+    // A click that slips is not a move.
+    NSUInteger steps = canvas.past.count;
+    drag(100, 60, 101, 60, 0);
+    NEED(canvas.selected == 0 && canvas.past.count == steps && at(0, 0, 0, 220, 120));
+    // Shift draws a square and a level arrow.
+    [self useTool:CircleTool];
+    drag(400, 100, 500, 140, NSEventModifierFlagShift);
+    NEED(at(1, 400, 100, 440, 140));
+    [self useTool:ArrowTool];
+    drag(400, 300, 600, 320, NSEventModifierFlagShift);
+    NEED(at(2, 400, 300, 600, 300));
+    // An arrow has two ends. Beside its line there is nothing to grab.
+    drag(600, 300, 600, 400, 0);
+    NEED(canvas.count == 3 && at(2, 400, 300, 600, 400));
+    [self useTool:SelectTool];
+    click(560, 310, 1);
+    NEED(canvas.selected == -1);
+    click(500, 350, 1);
+    NEED(canvas.selected == 2);
+    // Color follows the selection in both directions.
+    [self useColor:0x1b9d63];
+    NEED(canvas.shapes[2].color == 0x1b9d63 && canvas.shapes[0].color == palette[0].color);
+    click(420, 100, 1);
+    NEED(canvas.selected == 1 && canvas.color == palette[0].color && self.swatches[0].chosen);
+    // Dragging through the color panel is one undo.
+    steps = canvas.past.count;
+    for (int i = 1; i <= 5; i++) {
+        self.well.color = shapeColor(0x101010 * i);
+        [self pickColor:self.well];
+    }
+    NEED(canvas.shapes[1].color == 0x505050 && canvas.past.count == steps + 1);
+    [self undo:nil];
+    NEED(canvas.shapes[1].color == palette[0].color);
+    // Arrow keys nudge, once per undo. Delete removes the shape and never the file.
+    click(420, 100, 1);
+    for (int i = 0; i < 3; i++)
+        press(NSRightArrowFunctionKey, 0);
+    press(NSDownArrowFunctionKey, NSEventModifierFlagShift);
+    NEED(at(1, 403, 110, 443, 150));
+    [self undo:nil];
+    NEED(at(1, 400, 100, 440, 140));
+    press('d', NSEventModifierFlagCommand);
+    NEED(canvas.count == 4 && at(3, 414, 114, 454, 154));
+    NSUInteger files = self.files.count;
+    press(0x7f, 0);
+    press(0x7f, 0);
+    NEED(canvas.count == 3 && canvas.selected == -1 && self.files.count == files && self.current);
+    // Keys choose tools.
+    press('r', 0);
+    NEED(canvas.tool == BoxTool && toolbar[self.tools.selectedSegment].tool == BoxTool);
+    press('v', 0);
+    NEED(canvas.tool == SelectTool);
+    // Move text, then change its words, color and size in place.
+    [self useTool:TextTool];
+    [self useSize:1];
+    click(300, 200, 1);
+    [canvas.editor insertText:@"Move me" replacementRange:NSMakeRange(0, 0)];
+    click(700, 60, 1);
+    [canvas finishText];
+    NEED(canvas.count == 4 && canvas.selected == 3 && !canvas.editor);
+    Shape text = canvas.shapes[3];
+    drag(text.x + 20, text.y + 20, text.x + 120, text.y + 70, 0);
+    NEED(canvas.count == 4 && at(3, text.x + 100, text.y + 50, text.x + 100, text.y + 50));
+    text = canvas.shapes[3];
+    [self useTool:SelectTool];
+    click(text.x + 20, text.y + 20, 2);
+    NEED(canvas.editor && [canvas.editor.string isEqual:@"Move me"] && canvas.editing == 3);
+    canvas.editor.string = @"Changed";
+    [self useColor:0x2068de];
+    [self useSize:2];
+    [canvas finishText];
+    NEED(canvas.count == 4 && at(3, text.x, text.y, text.x, text.y) &&
+         canvas.shapes[3].color == 0x2068de && canvas.shapes[3].size == 56);
+    NEED([labelText(canvas.shapes[3], canvas.texts) isEqual:@"Changed"]);
+    [self undo:nil];
+    NEED([labelText(canvas.shapes[3], canvas.texts) isEqual:@"Move me"]);
+    // Escape keeps the old words. Opening and closing text changes nothing.
+    steps = canvas.past.count;
+    [canvas editText:3];
+    canvas.editor.string = @"Dropped";
+    [canvas.editor cancelOperation:nil];
+    [canvas editText:3];
+    [canvas finishText];
+    NEED(canvas.past.count == steps &&
+         [labelText(canvas.shapes[3], canvas.texts) isEqual:@"Move me"]);
+    // Text cannot be lost off the right or bottom edge.
+    drag(text.x + 20, text.y + 20, 799, 479, 0);
+    drag(canvas.shapes[3].x + 5, canvas.shapes[3].y + 5, 799, 479, 0);
+    NEED(canvas.shapes[3].x <= 763 && canvas.shapes[3].y <= 443 && self.png);
+    // Clearing the words removes it.
+    [canvas editText:3];
+    canvas.editor.string = @"";
+    [canvas finishText];
+    NEED(canvas.count == 3);
+    // A redaction that moves uncovers the old place and covers the new one in the saved file.
+    while (canvas.past.count)
+        [self undo:nil];
+    [self useTool:RedactTool];
+    drag(50, 50, 150, 100, 0);
+    [self useTool:SelectTool];
+    drag(100, 75, 400, 275, 0);
+    NEED(canvas.count == 1 && at(0, 350, 250, 450, 300) && [self writeInPlace] && !self.dirty);
+    NSBitmapImageRep *saved =
+        [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfURL:self.current]];
+    NEED(shapeValue([saved colorAtX:400 y:275]) == 0 &&
+         shapeValue([saved colorAtX:100 y:75]) == 0xffffff);
+    // Escape during a drag puts the shape back.
+    steps = canvas.past.count;
+    [canvas mouseDown:event(NSEventTypeLeftMouseDown, 400, 275, 1, 0)];
+    [canvas mouseDragged:event(NSEventTypeLeftMouseDragged, 200, 100, 1, 0)];
+    NEED(self.dirty);
+    [self undo:nil];
+    press(27, 0);
+    [canvas mouseUp:event(NSEventTypeLeftMouseUp, 200, 100, 1, 0)];
+    NEED(!self.dirty && canvas.past.count == steps);
+    [untouched writeToURL:self.current atomically:NO];
+    [canvas reset];
+    [self load:self.current];
+    // Highlights are yellow without changing the color of other shapes.
+    [self useTool:ArrowTool];
+    [self useColor:0x2068de];
+    [self useTool:HighlightTool];
+    NEED(canvas.color == 0xffd82d && !self.sizes.enabled);
+    drag(500, 50, 700, 120, 0);
+    NEED(canvas.count == 1 && canvas.shapes[0].color == 0xffd82d);
+    [self useTool:LineTool];
+    NEED(canvas.color == 0x2068de && self.sizes.enabled);
+    // Thickness applies to the selection, apart from the size of text.
+    drag(500, 200, 700, 200, 0);
+    NEED(canvas.shapes[1].size == 4);
+    int letters = canvas.size;
+    [self useSize:3];
+    NEED(canvas.shapes[1].size == 14 && canvas.size == letters);
+    [self useTool:ArrowTool];
+    drag(60, 400, 300, 300, 0);
+    NEED(canvas.shapes[2].size == 14);
+    [self useSize:1];
+    [self useTool:CircleTool];
+    drag(60, 60, 200, 160, 0);
+    // A pen stroke keeps its path and moves as a whole. A click alone leaves nothing.
+    [self useTool:PenTool];
+    click(450, 300, 1);
+    NEED(canvas.count == 4);
+    [canvas mouseDown:event(NSEventTypeLeftMouseDown, 400, 300, 1, 0)];
+    for (int i = 0; i <= 20; i++)
+        [canvas mouseDragged:event(NSEventTypeLeftMouseDragged, 400 + i * 10,
+                                   300 + (i % 2 ? 40 : 0), 1, 0)];
+    [canvas mouseUp:event(NSEventTypeLeftMouseUp, 600, 300, 1, 0)];
+    NEED(canvas.count == 5 && at(4, 400, 300, 600, 300) &&
+         canvas.paths[canvas.shapes[4].text].length >= 20 * sizeof(int[2]));
+    [self useTool:SelectTool];
+    click(700, 400, 1);
+    drag(410, 340, 430, 400, 0);
+    NEED(canvas.selected == 4 && at(4, 420, 360, 620, 360));
+    // The canvas and the file agree for every kind of line, and after a crop.
+    double (^difference)(int, int) = ^double(int w, int h) {
+      NSBitmapImageRep *file = [NSBitmapImageRep imageRepWithData:self.png];
+      CGImageRef preview = [canvas copyPreview];
+      double total = file.pixelsWide == w && file.pixelsHigh == h ? 0 : 1e9;
+      NSMutableData *a = [NSMutableData dataWithLength:w * h], *b = [a mutableCopy];
+      for (int i = 0; i < 2; i++) {
+          CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+          NSMutableData *full = [NSMutableData dataWithLength:w * h * 4];
+          CGContextRef c = CGBitmapContextCreate(full.mutableBytes, w, h, 8, w * 4, srgb,
+                                                 (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+          CGColorSpaceRelease(srgb);
+          CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
+          CGContextDrawImage(c, CGRectMake(0, 0, w, h), i ? preview : file.CGImage);
+          CGContextRelease(c);
+          for (int k = 0; k < w * h; k++)
+              ((unsigned char *)(i ? b : a).mutableBytes)[k] = ((unsigned char *)full.bytes)[k * 4];
+      }
+      CGImageRelease(preview);
+      NSUInteger ink = 0;
+      for (int k = 0; k < w * h; k++) {
+          int x = ((unsigned char *)a.bytes)[k], y = ((unsigned char *)b.bytes)[k];
+          total += abs(x - y);
+          ink += x < 200;
+      }
+      // Compared with the amount drawn, or a mostly white picture would hide a missing shape.
+      return total / 255 / MAX(1, ink);
+    };
+    double whole = difference(800, 480);
+    [self useTool:CropTool];
+    drag(300, 200, 301, 201, 0);
+    steps = canvas.past.count;
+    NEED(canvas.count == 5);
+    drag(380, 40, 719, 439, 0);
+    NEED(canvas.past.count == steps + 1 && NSEqualRects(NSIntegralRect(canvas.crop), canvas.crop));
+    int wide = canvas.crop.size.width, high = canvas.crop.size.height;
+    NEED(abs(wide - 340) <= 2 && abs(high - 400) <= 2 && canvas.selected == -1);
+    double cropped = difference(wide, high);
+    printf("Lines: file and canvas differ by %.2f of the ink, %.2f cropped\n", whole, cropped);
+    NEED(whole < .1 && cropped < .1);
+    // Shapes still land under the pointer, and a second crop goes further in.
+    [self useTool:BoxTool];
+    drag(450, 150, 550, 250, 0);
+    NEED(at((NSUInteger)canvas.count - 1, 450, 150, 550, 250));
+    [self useTool:CropTool];
+    drag(440, 140, 560, 260, 0);
+    NEED(abs((int)canvas.crop.size.width - 121) <= 2 && canvas.crop.origin.x >= 438);
+    [self undo:nil];
+    NEED(canvas.crop.size.width == wide);
+    [canvas resetCrop:nil];
+    NEED(canvas.crop.size.width == 800);
+    [self undo:nil];
+    // Undoing a change of order never leaves the crop itself selected, where Delete would reach it.
+    [canvas select:0];
+    [canvas bringToFront:nil];
+    [canvas cropTo:(Shape){CropTool, 380, 40, 719, 439}];
+    [canvas sendToBack:nil];
+    [canvas select:0];
+    [canvas bringToFront:nil];
+    [self undo:nil];
+    for (NSInteger i = canvas.count - 1; i >= 0; i--) {
+        [canvas select:i];
+        if (canvas.shapes[i].kind == CropTool)
+            continue;
+        [canvas bringToFront:nil];
+        [self undo:nil];
+        NEED(canvas.selected < 0 || canvas.shapes[canvas.selected].kind != CropTool);
+    }
+    wide = canvas.crop.size.width, high = canvas.crop.size.height;
+    // Saving writes the cropped picture, and Undo can still bring the rest back.
+    NEED([self writeInPlace]);
+    saved = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfURL:self.current]];
+    NEED(saved.pixelsWide == wide && saved.pixelsHigh == high);
+    while (canvas.past.count)
+        [self undo:nil];
+    NEED(self.dirty && [self writeInPlace]);
+    saved = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfURL:self.current]];
+    NEED(saved.pixelsWide == 800 && saved.pixelsHigh == 480);
+    [untouched writeToURL:self.current atomically:NO];
+    [canvas reset];
+    self.saved = nil;
+    [self useTool:ArrowTool];
+    [self useColor:palette[0].color];
+    [self useSize:1];
 #undef NEED
     return YES;
 }
@@ -1720,12 +2806,12 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
         [data writeToURL:[self.folder URLByAppendingPathComponent:[NSString
                                                                       stringWithFormat:@"%d.png", i]]
               atomically:NO];
-    self.canvas.marks = [NSMutableData data];
+    [self.canvas reset];
     self.saved = nil;
     [self openFile:@"0.png"];
     NSURL *file = self.current;
     CaptureMarker m;
-    Shape box = {BoxTool, 20, 20, 60, 45, palette[0].color};
+    Shape box = {BoxTool, 20, 20, 60, 45, palette[0].color, 4};
     BOOL (^edited)(void) = ^BOOL {
       NSBitmapImageRep *r = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfURL:file]];
       NSColor *plain = [r colorAtX:5 y:5];
@@ -1743,7 +2829,7 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     CHECK([self.png isEqual:data]);
     CHECK(markCapture(file) && pinCapture(file, YES));
     // Save keeps one file, its pin and a working undo.
-    [self.canvas.marks appendBytes:&box length:sizeof box];
+    [self.canvas add:box];
     CHECK(self.dirty);
     [self save:nil];
     CHECK(!self.dirty && self.files.count == 6 && [self.current isEqual:file] && edited());
@@ -1752,14 +2838,14 @@ static void render(CGImageRef image, NSData *marks, NSArray<NSString *> *texts) 
     [self undo:nil];
     CHECK(self.dirty && [self writeInPlace] && !edited());
     // Cancel stays, Don't Save leaves the file alone, Save writes it.
-    [self.canvas.marks appendBytes:&box length:sizeof box];
+    [self.canvas add:box];
     CHECK(![self resolveEdits] && asked == 1);
     answer = NSAlertThirdButtonReturn;
     CHECK([self resolveEdits] && !edited());
     answer = NSAlertFirstButtonReturn;
     CHECK([self resolveEdits] && edited());
     // Never overwrite a file that changed underneath, but still allow a copy.
-    [self.canvas.marks appendBytes:&box length:sizeof box];
+    [self.canvas add:box];
     [fm setAttributes:@{NSFileModificationDate : [NSDate dateWithTimeIntervalSince1970:1000000]}
          ofItemAtPath:file.path
                 error:nil];
