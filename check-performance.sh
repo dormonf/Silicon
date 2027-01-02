@@ -5,6 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 app="${1:-${CARGO_TARGET_DIR:-target}/release/Silicon.app}"
 baseline="${BASELINE_APP:-}"
+# A source checkout to browse with the same workload, for comparison only.
+baseline_source="${BASELINE_SOURCE:-}"
 for bundle in "$app" ${baseline:+"$baseline"}; do
     [[ -x "$bundle/Contents/MacOS/Silicon" ]] || { echo "No app at $bundle. Run ./build-macos.sh first." >&2; exit 2; }
 done
@@ -16,12 +18,24 @@ cleanup() {
 }
 trap cleanup EXIT
 rustc --edition 2021 -O perf/macos/health.rs -o "$work/health"
-xcrun clang -O2 -fobjc-arc -Wall -Werror perf/macos/browse.m -framework Cocoa -framework Carbon \
-    -framework CoreGraphics -framework ImageIO -framework QuartzCore -o "$work/browse"
+browser() {
+    xcrun clang -O2 -fobjc-arc -Wall -Werror "$1" -framework Cocoa -framework Carbon \
+        -framework CoreGraphics -framework ImageIO -framework QuartzCore -o "$2"
+}
+browser perf/macos/browse.m "$work/browse"
+if [[ -n "$baseline_source" ]]; then
+    # Today's workload with the baseline's app code.
+    mkdir -p "$work/old/perf/macos"
+    cp perf/macos/browse.m "$work/old/perf/macos/"
+    ln -s "$(cd "$baseline_source" && pwd)/src" "$work/old/src"
+    browser "$work/old/perf/macos/browse.m" "$work/browse-base" ||
+        echo "UNMEASURED: the baseline does not build with this workload" > "$work/browse-base.txt"
+fi
 xcrun clang -O2 -fobjc-arc -Wall -Werror perf/macos/overlay.m -framework Cocoa \
     -framework QuartzCore -o "$work/overlay"
-mkdir "$work/photos"
-"$work/browse" --prepare "$work/photos" > "$work/browse.txt"
+mkdir "$work/photos" "$work/many"
+"$work/browse" --prepare "$work/photos" 300 > "$work/browse.txt"
+"$work/browse" --prepare "$work/many" 10000 > /dev/null
 
 "$app/Contents/MacOS/Silicon" --idle-check & pid=$!
 pids+=("$pid")
@@ -32,11 +46,19 @@ fi
 # Let the menu app settle for 60 seconds. Browsing is measured in its own process meanwhile.
 settled=$((SECONDS + 60))
 failed=0
-"$work/browse" "$work/photos" >> "$work/browse.txt" || failed=1
+for folder in photos many; do
+    "$work/browse" "$work/$folder" >> "$work/browse.txt" || failed=1
+    if [[ -x "$work/browse-base" ]]; then
+        "$work/browse-base" "$work/$folder" >> "$work/browse-base.txt" 2>&1 || true
+    fi
+done
 drawn=0
 "$work/overlay" > "$work/overlay-ms.txt" || drawn=$?
+for _ in 1 2 3 4; do
+    [[ $drawn != 0 ]] || "$work/overlay" 1 >> "$work/cold-ms.txt" || drawn=$?
+done
 if [[ $drawn == 0 ]]; then
-    "$work/health" latency "$work/overlay-ms.txt" > "$work/overlay.txt" 2>&1 || failed=1
+    "$work/health" latency "$work/overlay-ms.txt" "$work/cold-ms.txt" > "$work/overlay.txt" 2>&1 || failed=1
 elif [[ $drawn == 3 ]]; then
     echo "UNMEASURED: the display is locked or asleep. Unlock it and run the check again." > "$work/overlay.txt"
     failed=1
@@ -71,10 +93,15 @@ fi
     echo
     echo "Browsing 12 MP photos in History"
     cat "$work/browse.txt"
+    if [[ -n "$baseline_source" ]]; then
+        echo
+        echo "Baseline browsing on this machine, for comparison only"
+        cat "$work/browse-base.txt"
+    fi
     echo
     echo "$studio"
     echo
-    echo "Silicon region selector, start to first visible frame (limit 100 ms)"
+    echo "Silicon region selector, start to first visible frame (limit 100 ms for the cold median and warm p95)"
     cat "$work/overlay.txt"
     echo
     echo "UNMEASURED: first frame of the macOS region picker, and shortcut delivery by macOS"

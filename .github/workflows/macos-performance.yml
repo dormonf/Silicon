@@ -34,5 +34,6 @@ jobs:
         run: |
           CARGO_TARGET_DIR="$RUNNER_TEMP/baseline" ./baseline/build-macos.sh
           echo "BASELINE_APP=$RUNNER_TEMP/baseline/release/Silicon.app" >> "$GITHUB_ENV"
+          echo "BASELINE_SOURCE=$PWD/baseline" >> "$GITHUB_ENV"
       - name: Check performance budgets
         run: ./check-performance.sh
