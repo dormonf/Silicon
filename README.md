@@ -5,11 +5,11 @@ Capture a region, window or display, annotate it in Studio, then paste the image
 | Platform | Download | Guide |
 | --- | --- | --- |
 | Windows x64 | [Installer (.msi)](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.msi) · [Portable ZIP](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.zip) | [Windows setup](#windows) |
-| macOS · Apple Silicon | [Download disk image (.dmg)](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.9-preview.1/Silicon-macOS-arm64.dmg) | [Mac preview setup](#macos) |
+| macOS · Apple Silicon | [Download disk image (.dmg)](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.10-preview.1/Silicon-macOS-arm64.dmg) | [Mac preview setup](#macos) |
 
 ## macOS
 
-**Apple Silicon preview 1.1.9** · [Release notes and SHA-256 checksum](https://github.com/dormonf/Silicon/releases/tag/macos-v1.1.9-preview.1)
+**Apple Silicon preview 1.1.10** · [Release notes and SHA-256 checksum](https://github.com/dormonf/Silicon/releases/tag/macos-v1.1.10-preview.1)
 
 Requires a Mac with an M-series chip. The build targets macOS 11 or later. Intel Macs are unsupported.
 
@@ -21,11 +21,11 @@ Requires a Mac with an M-series chip. The build targets macOS 11 or later. Intel
 3. Click the camera in the menu bar or press **⌥⌘S** (Option–Command–S). When prompted, allow Silicon in **Privacy & Security → Screen & System Audio Recording** (called **Screen Recording** on older systems). Quit and reopen Silicon if asked.
 4. Press **⌥⌘S** again and drag over a region. Silicon saves a PNG and copies it to the clipboard. Use **⌥⌘W** for a window or **⌥⌘G** for the main display.
 
-Click the camera to drag one of your three latest screenshots into an upload field. Double-click a thumbnail to add arrows, boxes or circles in Studio. **Save Copy** keeps the original. Open **History** to browse PNG, JPEG and HEIC images in your screenshot folder. In grid view, drag from the blank margins to select multiple images, then drag them into another app. Choose **Settings** to change shortcuts, region style, folders and cleanup.
+Click the camera to drag one of your three latest screenshots into an upload field. Double-click a thumbnail to add arrows, boxes or circles in the color you choose, or to blur or redact part of the image in Studio. **Save Copy** keeps the original. Open **History** to browse PNG, JPEG and HEIC images in your screenshot folder. In grid view, drag from the blank margins to select multiple images, then drag them into another app. Choose **Settings** to change shortcuts, region style, folders and cleanup.
 
 ### Mac updates
 
-**Upgrading from 1.1.6 or earlier?** [Download 1.1.9](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.9-preview.1/Silicon-macOS-arm64.dmg) and install it manually once. Save edits, quit Studio and Silicon, then drag Silicon into Applications and choose **Replace**.
+**Upgrading from 1.1.6 or earlier?** [Download 1.1.10](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.10-preview.1/Silicon-macOS-arm64.dmg) and install it manually once. Save edits, quit Studio and Silicon, then drag Silicon into Applications and choose **Replace**.
 
 On macOS 12 or later, open **Settings → Mac updates → Updates…** to choose manual checks, daily notifications, or automatic downloads that install when you quit Silicon. Sparkle verifies the signed feed and download. Click **Update** in the History or Settings sidebar to check now. On macOS 11, use **Update** to find the latest Mac download and install it manually.
 
