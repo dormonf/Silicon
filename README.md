@@ -5,11 +5,11 @@ Capture a region, window or display, annotate it in Studio, then paste the image
 | Platform | Download | Guide |
 | --- | --- | --- |
 | Windows x64 | [Installer (.msi)](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.msi) · [Portable ZIP](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.zip) | [Windows setup](#windows) |
-| macOS · Apple Silicon | [Download disk image (.dmg)](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.6-preview.1/Silicon-macOS-arm64.dmg) | [Mac preview setup](#macos) |
+| macOS · Apple Silicon | [Download disk image (.dmg)](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.7-preview.1/Silicon-macOS-arm64.dmg) | [Mac preview setup](#macos) |
 
 ## macOS
 
-**Apple Silicon preview 1.1.6** · [Release notes and SHA-256 checksum](https://github.com/dormonf/Silicon/releases/tag/macos-v1.1.6-preview.1)
+**Apple Silicon preview 1.1.7** · [Release notes and SHA-256 checksum](https://github.com/dormonf/Silicon/releases/tag/macos-v1.1.7-preview.1)
 
 Requires a Mac with an M-series chip. The build targets macOS 11 or later. Intel Macs are unsupported.
 
@@ -23,9 +23,15 @@ Requires a Mac with an M-series chip. The build targets macOS 11 or later. Intel
 
 Click the camera to drag one of your three latest screenshots into an upload field. Double-click a thumbnail to add arrows, boxes or circles in Studio. **Save Copy** keeps the original. Open **History** to browse PNG, JPEG and HEIC images in your screenshot folder. In grid view, drag from the blank margins to select multiple images, then drag them into another app. Choose **Settings** to change shortcuts, region style, folders and cleanup.
 
-**Updating from the first preview?** Download the [new disk image](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.6-preview.1/Silicon-macOS-arm64.dmg) manually. Starting with this version, click **Update** at the bottom left of **History** or **Settings** to check for a newer Mac download. Save any edits, quit Silicon and Studio, then drag Silicon into Applications and choose **Replace**. macOS may ask for Screen Recording access again.
+### Mac updates
 
-See the [Mac guide](MACOS.md) for permissions, cleanup and building from source. The recording, OCR and automatic update features below are Windows-only.
+**Upgrading from 1.1.6 or earlier?** [Download 1.1.7](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.7-preview.1/Silicon-macOS-arm64.dmg) and install it manually once. Save edits, quit Studio and Silicon, then drag Silicon into Applications and choose **Replace**.
+
+On macOS 12 or later, open **Settings → Mac updates → Updates…** to choose manual checks, daily notifications, or automatic downloads that install when you quit Silicon. Sparkle verifies the signed feed and download. Click **Update** in the History or Settings sidebar to check now. On macOS 11, use **Update** to find the latest Mac download and install it manually.
+
+If capture fails after an update even though Silicon is listed in Screen Recording, choose **Settings → Check Access… → Repair Access…**. Confirm the reset, grant access again and reopen Silicon if prompted. Only Silicon’s Screen Recording permission is reset.
+
+See the [Mac guide](MACOS.md) for permissions, cleanup and building from source. Recording and OCR are available on Windows.
 
 ## Windows
 
