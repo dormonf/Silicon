@@ -186,7 +186,9 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     if (![self.preferences boolForKey:@"CompletedGuideV1"]) {
         [self welcome];
         [self.preferences setBool:YES forKey:@"CompletedGuideV1"];
-    }
+        [self rememberBuild];
+    } else if (CGPreflightScreenCaptureAccess())
+        [self rememberBuild];
     [self scheduleCleanup];
     [self startUpdates];
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--request-screen-access"] &&
@@ -200,9 +202,22 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     else
         message(@"Global shortcuts are unavailable. Use the capture menu.");
 }
+- (NSString *)build {
+    return [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"";
+}
+// The last build that had access, or that was installed fresh.
+- (void)rememberBuild {
+    [self.preferences setObject:self.build forKey:@"AccessBuild"];
+}
+// After an update macOS can keep showing Silicon as allowed while refusing the new copy. Its own
+// prompt does not appear then, so offer the reset instead.
+- (BOOL)updatedSinceAccess {
+    return ![[self.preferences stringForKey:@"AccessBuild"] isEqual:self.build];
+}
 - (void)permission:(id)sender {
     BOOL allowed = CGPreflightScreenCaptureAccess();
     if (allowed) {
+        [self rememberBuild];
         message(@"Screen recording access is enabled for this build of Silicon.");
         return;
     }
@@ -234,16 +249,28 @@ static NSArray<NSString *> *resetArguments(NSString *identifier) {
     return @[ @"reset", @"ScreenCapture", identifier ];
 }
 
+- (NSAlert *)repairAlert {
+    BOOL updated = self.updatedSinceAccess;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = updated ? @"Silicon was updated. Allow screen recording again?"
+                                : @"Reset Silicon’s Screen Recording permission?";
+    alert.informativeText =
+        updated ? @"macOS doesn’t recognize this copy yet, even if Silicon still looks enabled in "
+                  @"System Settings. This removes only Silicon’s old Screen Recording entry, then "
+                  @"asks macOS for access. Turn Silicon on, then quit and reopen it if asked."
+                : @"Use this if an older copy of Silicon is still listed. Only Silicon’s Screen "
+                  @"Recording entry will be removed. You’ll need to authorize this copy again in "
+                  @"System Settings.";
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert addButtonWithTitle:@"Reset and Request Access"];
+    return alert;
+}
+
 - (void)repairAccess {
     if (CGPreflightScreenCaptureAccess() || self.updateBusy)
         return;
-    NSAlert *alert = [NSAlert new];
-    alert.messageText = @"Reset Silicon’s Screen Recording permission?";
-    alert.informativeText =
-        @"Use this if an older copy of Silicon is still listed. Only Silicon’s Screen Recording "
-        @"entry will be removed. You’ll need to authorize this copy again in System Settings.";
-    [alert addButtonWithTitle:@"Cancel"];
-    [alert addButtonWithTitle:@"Reset and Request Access"];
+    NSAlert *alert = [self repairAlert];
+    [NSApp activateIgnoringOtherApps:YES];
     if (alert.runModal != NSAlertSecondButtonReturn || CGPreflightScreenCaptureAccess())
         return;
     NSArray *arguments = resetArguments(NSBundle.mainBundle.bundleIdentifier);
@@ -1239,7 +1266,13 @@ static NSArray<NSString *> *resetArguments(NSString *identifier) {
     self.busy = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
       if (!CGPreflightScreenCaptureAccess()) {
-          if (!self.asked) {
+          if (!self.asked && self.updatedSinceAccess) {
+              self.asked = YES;
+              self.busy = NO;
+              // Repair waits for Studio to close. Explain the options meanwhile.
+              self.updateBusy ? [self permission:nil] : [self repairAccess];
+              return;
+          } else if (!self.asked) {
               self.asked = YES;
               if (!CGRequestScreenCaptureAccess()) {
                   self.busy = NO;

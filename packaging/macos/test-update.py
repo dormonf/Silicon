@@ -2,6 +2,7 @@
 import base64
 import functools
 import http.server
+import os
 import pathlib
 import plistlib
 import subprocess
@@ -23,7 +24,36 @@ def wait_for(predicate, log):
     raise RuntimeError(log.read_text())
 
 
-def test(root, url, signer, key, public, damaged):
+def certificate(root, name):
+    """Make a release-style identity in a throwaway keychain outside the search list."""
+    chain = root / (name + '.keychain')
+    env = dict(os.environ, SILICON_SIGN_CERTIFICATE=str(root / (name + '.crt')))
+    tool = 'packaging/macos/signing.sh'
+    run(['security', 'create-keychain', '-p', 'fixture', chain])
+    run([tool, 'create', chain], env=env)
+    run(['security', 'set-key-partition-list', '-S', 'apple-tool:,apple:', '-s', '-k', 'fixture', chain],
+        stderr=subprocess.DEVNULL)
+    sha = run([tool, 'identity'], env=env, text=True).strip()
+
+    def keeps_access(app, ident):
+        return subprocess.run([tool, 'verify', app, ident], env=env, capture_output=True).returncode == 0
+    return ['--keychain', chain, '--sign', sha], keeps_access
+
+
+def requirement(app):
+    """The rule macOS stores with a Screen Recording grant."""
+    text = run(['codesign', '-d', '-r-', app], stderr=subprocess.DEVNULL, text=True)
+    return text.split('designated => ', 1)[1].splitlines()[0]
+
+
+def satisfies(app, rule):
+    return subprocess.run(['codesign', '--verify', '-R=' + rule, app], capture_output=True).returncode == 0
+
+
+ADHOC = ['--sign', '-']
+
+
+def test(root, url, signer, key, public, damaged, signing, stable):
     folder = root / uuid.uuid4().hex
     folder.mkdir()
     ident = 'org.silicon.fixture.' + folder.name
@@ -41,7 +71,9 @@ def test(root, url, signer, key, public, damaged):
                      SUFeedURL=url + '/appcast.xml', SUPublicEDKey=public,
                      SUEnableAutomaticChecks=True, SUAutomaticallyUpdate=True)
         (bundle / info).write_bytes(plistlib.dumps(plist))
-        run(['codesign', '--force', '--sign', '-', bundle])
+        run(['codesign', '--force', *signing[build - 3], bundle])
+    granted = requirement(app)
+    assert satisfies(app, granted)
     archive = root / 'web/Silicon.dmg'
     run(['hdiutil', 'create', '-quiet', '-ov', '-srcfolder', new.parent, '-format', 'UDZO', archive])
     feed = root / 'web/appcast.xml'
@@ -76,11 +108,14 @@ def test(root, url, signer, key, public, damaged):
             exe = 'Contents/MacOS/Silicon'
             assert (app/exe).read_bytes() == (new/exe).read_bytes()
             run([app/'Contents/MacOS/SiliconStudio', '--self-test'])
+            # Stable signing must satisfy the old grant. Leaving ad hoc signing cannot.
+            assert satisfies(app, granted) == stable
         else:
             assert plistlib.loads((app/info).read_bytes())['CFBundleVersion']=='3'
         run(['codesign','--verify','--deep','--strict',app])
         assert run(['defaults','read',ident,'Marker'],text=True).strip() == 'preserve'
-        print('PASS', 'rejected modified '+damaged if damaged else 'installed 3 -> 4 on quit')
+        print('PASS', 'rejected modified '+damaged if damaged else 'installed 3 -> 4 on quit, '
+              + ('same' if stable else 'new') + ' permission identity')
     finally:
         if process.poll() is None:
             process.terminate()
@@ -98,5 +133,17 @@ with tempfile.TemporaryDirectory() as temp:
     handler = functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(root/'web'))
     with http.server.ThreadingHTTPServer(('127.0.0.1',0),handler) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
-        for damage in ['','feed','archive']:
-            test(root, 'http://127.0.0.1:'+str(server.server_port), Path(sys.argv[1]),key,public,damage)
+        url = 'http://127.0.0.1:' + str(server.server_port)
+        release, keeps_access = certificate(root, 'release')
+        other, _ = certificate(root, 'other')
+        probe = root / 'probe/Silicon.app'
+        probe.parent.mkdir()
+        run(['ditto', 'target/release/Silicon.app', probe])
+        for identity, expected in [(release, True), (other, False), (ADHOC, False)]:
+            run(['codesign', '--force', *identity, probe])
+            assert keeps_access(probe, 'com.github.gunter1235.silicon') == expected
+        print('PASS release check accepts only the release certificate')
+        for damage, signing, stable in [('', [ADHOC, release], False), ('', [release, release], True),
+                                        ('feed', [release, release], True),
+                                        ('archive', [release, release], True)]:
+            test(root, url, Path(sys.argv[1]), key, public, damage, signing, stable)

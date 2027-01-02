@@ -54,6 +54,7 @@ The app reads a signed [Mac feed](packaging/macos/appcast.xml) over HTTPS from G
 
 | Mac version | Build | Changes |
 | --- | --- | --- |
+| 1.1.8-preview.1 | 4 | Same signing certificate on every release so Screen Recording access can carry over, and a prompt to renew access after an update |
 | 1.1.7-preview.1 | 3 | Signed Sparkle updates on macOS 12 or later and a Screen Recording repair option |
 | 1.1.6-preview.1 | 2 | JPEG and HEIC, History and Studio grids, selection and deletion, save in place, capture feedback, region styles and manual update checks |
 | 1.1.5-preview.1 | 1.1.5 | First Apple Silicon preview with capture, editing, sharing and cleanup |
@@ -62,9 +63,20 @@ Before publishing a Mac build, increment `build`, set `version` and `tag` in `bu
 
 ## Local build permissions
 
-Use **Settings → Check Access…** to check the running copy. If access is missing but macOS still lists an older build, choose **Repair Access…** and confirm. This resets only Silicon’s Screen Recording entry and asks macOS for access. Approve it in System Settings and reopen Silicon if prompted. If the reset fails, remove just Silicon from the list and reopen it. Updates never reset permissions automatically. The optional launch argument `--request-screen-access` asks macOS for access without taking a screenshot.
+Use **Settings → Check Access…** to check the running copy. If access is missing but macOS still lists an older build, choose **Repair Access…** and confirm. This resets only Silicon’s Screen Recording entry and asks macOS for access. Approve it in System Settings and reopen Silicon if prompted. If the reset fails, remove just Silicon from the list and reopen it. Updates never reset permissions automatically. If access is missing after an update, the first capture offers the same repair. The optional launch argument `--request-screen-access` asks macOS for access without taking a screenshot.
 
 Local builds default to ad hoc signing. For repeat development builds, set `SILICON_SIGN_IDENTITY` to the same installed Apple development signing identity before running `./build-macos.sh`.
+
+## Release signing identity
+
+macOS saves a Screen Recording grant together with the app's code signing requirement. An ad hoc signature is tied to one exact build, so every update looked like a different app. From 1.1.8, public builds are signed with one free, self-signed certificate. Its requirement names the bundle ID and the certificate, which stay the same between builds. Moving from 1.1.7 or earlier to 1.1.8 still needs one last approval.
+
+This does not replace Developer ID. Gatekeeper still treats the app as coming from an unidentified developer, and macOS can ask people to reconfirm screen recording on its own schedule.
+
+- `packaging/macos/signing.crt` is the public certificate. The private key stays in the publisher's login Keychain as **Silicon for macOS**. Export a backup from Keychain Access and keep it outside the repository. Losing the key means everyone has to approve access again.
+- `./packaging/macos/signing.sh create` made the certificate once. It refuses to replace an existing one.
+- `./packaging/macos/signing.sh verify path/to/Silicon.app` checks that a build keeps existing grants. `package-macos.sh` and the feed command both run it and stop on a mismatch.
+- To make a local disk image without the release key, set `SILICON_SIGN_IDENTITY=-`. Do not publish it.
 
 ## Build a preview disk image
 
@@ -81,13 +93,13 @@ The script builds in a temporary directory, renders standard and Retina Finder a
 
 For preview releases, create a separate GitHub prerelease from the tested commit with a tag matching the packaged `SiliconReleaseTag`. Attach both files, verify their published hashes and update the versioned Mac links in README.md. Leave Windows Latest and its signed update manifest untouched. Do not mark a Mac-only release as Latest.
 
-The default build is ad hoc signed. A production release needs [Developer ID signing and notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), including the hardened runtime, a trusted timestamp and verification of the stapled ticket. The preview script does not perform these steps.
+`build-macos.sh` is ad hoc signed by default. Notarized distribution needs [Developer ID signing and notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), including the hardened runtime, a trusted timestamp and verification of the stapled ticket. The preview script does not perform these steps.
 
 ## Sparkle packaging and validation
 
 The build fetches the pinned Sparkle archive from the official GitHub release and checks its SHA-256 before extraction. The updater is a separate AppKit plug-in. Studio does not link Sparkle. Only the public Ed25519 key goes in the app. The publisher keeps the private key in the login Keychain under account `com.github.gunter1235.silicon.sparkle`. No signing credentials are needed to build or run tests. Back up the signing key securely outside the repo. Without it, existing ad hoc installs would require manual migration to a new key.
 
-After `./build-macos.sh`, run `./packaging/macos/sparkle.sh test` on a Mac with OpenSSL 3 on PATH. Optionally pass an older Sparkle-enabled Silicon.app as the second argument after `test`. The fixture re-signs disposable copies with unique identifiers, generates a temporary update key and serves a signed DMG over loopback. It checks replacement on quit, saved preferences, Studio startup and rejection of altered feeds and downloads. It does not reset permissions.
+After `./build-macos.sh`, run `./packaging/macos/sparkle.sh test` on a Mac with OpenSSL 3 on PATH. Optionally pass an older Sparkle-enabled Silicon.app as the second argument after `test`. The fixture re-signs disposable copies with unique identifiers, generates a temporary update key and signing certificates in throwaway keychains and serves a signed DMG over loopback. It covers moving from ad hoc to certificate signing and updating between two certificate-signed builds, and checks that the second keeps the signing requirement behind a Screen Recording grant. It also checks replacement on quit, saved preferences, Studio startup and rejection of altered feeds and downloads. It does not reset permissions.
 
 ### Publishing a Mac update
 
