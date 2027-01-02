@@ -5,8 +5,8 @@ export MACOSX_DEPLOYMENT_TARGET=11.0
 cargo build --release --locked
 dir="${CARGO_TARGET_DIR:-target}/release"
 # Mac releases are independent of the Windows Cargo version. See MACOS.md.
-version=1.1.12
-build=8
+version=1.1.13
+build=9
 tag="macos-v$version-preview.1"
 app="$dir/Silicon.app"
 icons="$dir/Silicon.iconset"
