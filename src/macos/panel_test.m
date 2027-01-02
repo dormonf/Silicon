@@ -222,6 +222,33 @@ int main(void) {
         [app settings:nil];
         checkUpdateButton(app.library);
         assert(app.library == library && !app.table);
+        // One theme switch stays in the title bar across pages and remembers its choice.
+        assert(library.titlebarAccessoryViewControllers.count == 1);
+        NSSegmentedControl *themes =
+            library.titlebarAccessoryViewControllers[0].view.subviews.firstObject;
+        assert(themes.segmentCount == 3);
+        GridItem *cell = [GridItem new];
+        [library.contentView addSubview:cell.view];
+        NSArray *looks = @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ];
+        for (NSNumber *pick in @[ @2, @1 ]) {
+            themes.selectedSegment = pick.integerValue;
+            [themes sendAction:themes.action to:themes.target];
+            assert(savedTheme() == pick.integerValue);
+            assert([[library.effectiveAppearance bestMatchFromAppearancesWithNames:looks]
+                isEqual:looks[pick.integerValue - 1]]);
+            // The picture tiles follow: light ink on dark, dark ink on light.
+            NSColor *tile = [[NSColor colorWithCGColor:cell.view.layer.backgroundColor]
+                colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+            assert((tile.redComponent > .5) == (pick.integerValue == 2));
+        }
+        [cell.view removeFromSuperview];
+        themes.selectedSegment = 0;
+        [themes sendAction:themes.action to:themes.target];
+        assert(!NSApp.appearance && !savedTheme());
+        [app.preferences setObject:@"broken" forKey:themeKey];
+        applyTheme();
+        assert(!NSApp.appearance);
+        [app.preferences removeObjectForKey:themeKey];
         FixtureUpdater *updater = [FixtureUpdater new];
         app.updater = updater;
         [app settings:nil];

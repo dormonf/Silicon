@@ -1759,6 +1759,15 @@ enum { toolCount = sizeof toolbar / sizeof *toolbar };
     [self.table scrollRowToVisible:row];
 }
 // Read only the private parent pipe. A NUL terminator also supports newlines in filenames.
+// The switch is in the menu app. Its saved setting arrives here while Studio is open.
+- (void)observeValueForKeyPath:(NSString *)key
+                      ofObject:(id)object
+                        change:(NSDictionary *)change
+                       context:(void *)context {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      applyTheme();
+    });
+}
 - (void)listenForFiles {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
       char *buffer = NULL;
@@ -1812,8 +1821,14 @@ enum { toolCount = sizeof toolbar / sizeof *toolbar };
         memset(bitmap.bitmapData, 255, bitmap.bytesPerRow * 120);
         NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
         [png writeToURL:[self.folder URLByAppendingPathComponent:@"Original.png"] atomically:YES];
-    } else
+    } else {
         self.folder = [NSURL fileURLWithPath:args[1] isDirectory:YES];
+        applyTheme();
+        [NSUserDefaults.standardUserDefaults addObserver:self
+                                              forKeyPath:themeKey
+                                                 options:0
+                                                 context:NULL];
+    }
     self.window = [[NSWindow alloc]
         initWithContentRect:NSMakeRect(0, 0, 960, 620)
                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |

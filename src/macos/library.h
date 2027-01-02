@@ -206,12 +206,35 @@ static inline BOOL isDeleteKey(NSEvent *event) {
         [super keyDown:event];
 }
 @end
+// The menu app and Studio share this setting: 0 follows the Mac, 1 is light and 2 is dark.
+static NSString *const themeKey = @"Theme";
+static inline NSInteger savedTheme(void) {
+    NSInteger theme = [NSUserDefaults.standardUserDefaults integerForKey:themeKey];
+    return theme == 1 || theme == 2 ? theme : 0;
+}
+static inline void applyTheme(void) {
+    NSInteger theme = savedTheme();
+    NSApp.appearance = theme ? [NSAppearance appearanceNamed:theme == 1 ? NSAppearanceNameAqua
+                                                                        : NSAppearanceNameDarkAqua]
+                             : nil;
+}
+// Layer colors are fixed when set, so they need setting again when the theme changes.
+@interface ThemedView : NSView
+@property(copy) void (^onTheme)(void);
+@end
+@implementation ThemedView
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    if (self.onTheme)
+        self.onTheme();
+}
+@end
 // Pictures only. The file name is available to assistive technology.
 @interface GridItem : NSCollectionViewItem
 @end
 @implementation GridItem
 - (void)loadView {
-    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 160, 160)];
+    ThemedView *box = [[ThemedView alloc] initWithFrame:NSMakeRect(0, 0, 160, 160)];
     box.wantsLayer = YES;
     box.layer.cornerRadius = 8;
     ThumbnailView *picture =
@@ -222,6 +245,10 @@ static inline BOOL isDeleteKey(NSEvent *event) {
     [box addSubview:picture];
     self.imageView = picture;
     self.view = box;
+    __weak GridItem *weak = self;
+    box.onTheme = ^{
+      [weak highlight];
+    };
     [self highlight];
 }
 - (void)setSelected:(BOOL)selected {
@@ -230,9 +257,11 @@ static inline BOOL isDeleteKey(NSEvent *event) {
 }
 - (void)highlight {
     self.view.layer.borderWidth = self.selected ? 3 : 0;
-    self.view.layer.borderColor = NSColor.controlAccentColor.CGColor;
-    self.view.layer.backgroundColor =
-        [NSColor.labelColor colorWithAlphaComponent:self.selected ? .14 : .05].CGColor;
+    [self.view.effectiveAppearance performAsCurrentDrawingAppearance:^{
+      self.view.layer.borderColor = NSColor.controlAccentColor.CGColor;
+      self.view.layer.backgroundColor =
+          [NSColor.labelColor colorWithAlphaComponent:self.selected ? .14 : .05].CGColor;
+    }];
 }
 @end
 @interface LibraryGrid : NSCollectionView
