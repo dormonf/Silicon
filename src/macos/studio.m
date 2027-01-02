@@ -1,9 +1,59 @@
 #import "retention.h"
 #import <Cocoa/Cocoa.h>
+#import <Accelerate/Accelerate.h>
 #import <ImageIO/ImageIO.h>
+enum { ArrowTool, BoxTool, CircleTool, BlurTool, RedactTool };
 typedef struct {
     int kind, x, y, u, v;
+    uint32_t color; // 0xRRGGBB. Blur and Redact ignore it.
 } Shape;
+static BOOL isEffect(int kind) {
+    return kind == BlurTool || kind == RedactTool;
+}
+// The same palette as Silicon on Windows, after the Mac app's own orange.
+static const struct {
+    __unsafe_unretained NSString *name;
+    uint32_t color;
+} palette[] = {{@"Orange", 0xff5018}, {@"Red", 0xe1303a},    {@"Yellow", 0xffd82d},
+               {@"Green", 0x1b9d63},  {@"Blue", 0x2068de},   {@"Purple", 0x854bd2},
+               {@"Charcoal", 0x181b20}, {@"White", 0xffffff}};
+enum { paletteCount = sizeof palette / sizeof *palette };
+static NSColor *shapeColor(uint32_t c) {
+    return [NSColor colorWithSRGBRed:(c >> 16 & 255) / 255.
+                               green:(c >> 8 & 255) / 255.
+                                blue:(c & 255) / 255.
+                               alpha:1];
+}
+static uint32_t shapeValue(NSColor *color) {
+    NSColor *c = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    uint32_t (^part)(CGFloat) = ^uint32_t(CGFloat v) {
+      return (uint32_t)lround(MAX(0, MIN(1, v)) * 255);
+    };
+    return c ? part(c.redComponent) << 16 | part(c.greenComponent) << 8 | part(c.blueComponent)
+             : palette[0].color;
+}
+// Blur one area like the renderer does: three box passes, reading only pixels inside it.
+static void blurArea(CGContextRef c, CGRect area, double sigma) {
+    size_t width = CGBitmapContextGetWidth(c), height = CGBitmapContextGetHeight(c),
+           stride = CGBitmapContextGetBytesPerRow(c);
+    area = CGRectIntersection(CGRectIntegral(area), CGRectMake(0, 0, width, height));
+    if (CGRectIsEmpty(area))
+        return;
+    size_t w = area.size.width, h = area.size.height;
+    unsigned char *pixels = CGBitmapContextGetData(c);
+    // Bitmap rows run from the top. The context's origin is at the bottom.
+    pixels += (height - (size_t)CGRectGetMaxY(area)) * stride + (size_t)area.origin.x * 4;
+    vImage_Buffer view = {pixels, h, w, stride};
+    NSMutableData *copy = [NSMutableData dataWithLength:w * h * 4];
+    if (!copy)
+        return;
+    vImage_Buffer other = {copy.mutableBytes, h, w, w * 4};
+    uint32_t box = (uint32_t)lround(sqrt(4 * sigma * sigma + 1)) | 1;
+    for (int pass = 0; pass < 3; pass++) {
+        vImageBoxConvolve_ARGB8888(&view, &other, NULL, 0, 0, box, box, NULL, kvImageEdgeExtend);
+        vImageCopyBuffer(&other, &view, 4, kvImageNoFlags);
+    }
+}
 extern void silicon_render_pixels(const unsigned char *, uint32_t, uint32_t, const Shape *, size_t,
                                   void (*)(const unsigned char *, size_t));
 // Synchronous callback on the main thread.
@@ -66,6 +116,7 @@ static void render(CGImageRef image, NSData *marks) {
 @property NSImage *image;
 @property NSMutableData *marks;
 @property int tool;
+@property uint32_t color;
 @property BOOL drawing;
 @property Shape pending;
 @end
@@ -94,7 +145,7 @@ static void render(CGImageRef image, NSData *marks) {
     if (!NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.area))
         return;
     NSPoint p = [self pixel:e];
-    self.pending = (Shape){self.tool, p.x, p.y, p.x, p.y};
+    self.pending = (Shape){self.tool, p.x, p.y, p.x, p.y, self.color};
     self.drawing = YES;
 }
 - (void)mouseDragged:(NSEvent *)e {
@@ -125,25 +176,120 @@ static void render(CGImageRef image, NSData *marks) {
         return;
     }
     NSRect r = self.area;
+    CGImageRef preview = self.hasBlur ? [self copyPreview] : NULL;
+    if (preview) {
+        NSImage *image = [[NSImage alloc] initWithCGImage:preview size:r.size];
+        CGImageRelease(preview);
+        [image drawInRect:r
+                 fromRect:NSZeroRect
+                operation:NSCompositingOperationSourceOver
+                 fraction:1
+           respectFlipped:YES
+                    hints:nil];
+    } else {
+        [self drawImage:r];
+        [NSGraphicsContext saveGraphicsState];
+        NSRectClip(r);
+        [self scaleTo:r];
+        [self drawMarks];
+        [NSGraphicsContext restoreGraphicsState];
+    }
+    if (self.drawing && isEffect(self.pending.kind)) {
+        // Show the selection, since a blur can be hard to see over a plain background.
+        NSRect edge = [self covered:self.pending];
+        CGFloat scale = r.size.width / self.image.size.width;
+        edge = NSMakeRect(r.origin.x + edge.origin.x * scale, r.origin.y + edge.origin.y * scale,
+                          edge.size.width * scale, edge.size.height * scale);
+        [NSColor.controlAccentColor setStroke];
+        [NSBezierPath strokeRect:NSInsetRect(edge, .5, .5)];
+    }
+}
+- (void)drawImage:(NSRect)r {
     [self.image drawInRect:r
                   fromRect:NSZeroRect
                  operation:NSCompositingOperationSourceOver
                   fraction:1
             respectFlipped:YES
                      hints:nil];
-    NSRectClip(r);
-    CGFloat scale = r.size.width / self.image.size.width;
+}
+- (void)scaleTo:(NSRect)r {
     NSAffineTransform *t = [NSAffineTransform transform];
     [t translateXBy:r.origin.x yBy:r.origin.y];
-    [t scaleBy:scale];
+    [t scaleBy:r.size.width / self.image.size.width];
     [t concat];
-    [[NSColor colorWithSRGBRed:1 green:80. / 255 blue:24. / 255 alpha:1] setStroke];
-    NSUInteger count = self.marks.length / sizeof(Shape);
-    for (NSUInteger i = 0; i < count + self.drawing; i++) {
-        Shape s = i == count ? self.pending : ((const Shape *)self.marks.bytes)[i];
+}
+// Saved shapes, then the one being drawn.
+- (NSUInteger)shapeCount {
+    return self.marks.length / sizeof(Shape) + self.drawing;
+}
+- (Shape)shapeAt:(NSUInteger)i {
+    return i == self.marks.length / sizeof(Shape) ? self.pending
+                                                  : ((const Shape *)self.marks.bytes)[i];
+}
+- (BOOL)hasBlur {
+    for (NSUInteger i = 0; i < self.shapeCount; i++)
+        if ([self shapeAt:i].kind == BlurTool)
+            return YES;
+    return NO;
+}
+// Effects include the pixels under both ends of the drag.
+- (NSRect)covered:(Shape)s {
+    return NSMakeRect(MIN(s.x, s.u), MIN(s.y, s.v), abs(s.x - s.u) + 1, abs(s.y - s.v) + 1);
+}
+- (void)drawRedactions {
+    [NSColor.blackColor setFill];
+    for (NSUInteger i = 0; i < self.shapeCount; i++)
+        if ([self shapeAt:i].kind == RedactTool)
+            NSRectFill([self covered:[self shapeAt:i]]);
+}
+// The renderer puts redactions under blurs and over everything, whatever the drawing order.
+- (CGImageRef)copyPreview CF_RETURNS_RETAINED {
+    NSRect r = self.area;
+    CGFloat backing = self.window.backingScaleFactor ?: 1;
+    size_t w = ceil(r.size.width * backing), h = ceil(r.size.height * backing);
+    CGColorSpaceRef space =
+        self.window.colorSpace.CGColorSpace ?: NSColorSpace.sRGBColorSpace.CGColorSpace;
+    CGContextRef c = w && h ? CGBitmapContextCreate(NULL, w, h, 8, 0, space,
+                                                    (CGBitmapInfo)kCGImageAlphaPremultipliedFirst |
+                                                        kCGBitmapByteOrder32Host)
+                            : NULL;
+    if (!c)
+        return NULL;
+    CGContextTranslateCTM(c, 0, h);
+    CGContextScaleCTM(c, 1, -1);
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c
+                                                                               flipped:YES];
+    NSRect all = NSMakeRect(0, 0, w, h);
+    [self drawImage:all];
+    [self scaleTo:all];
+    [self drawRedactions];
+    [self drawMarks];
+    CGFloat scale = w / self.image.size.width;
+    for (NSUInteger i = 0; i < self.shapeCount; i++) {
+        if ([self shapeAt:i].kind != BlurTool)
+            continue;
+        NSRect b = [self covered:[self shapeAt:i]];
+        // 16 image pixels, the strength studio.rs exports.
+        blurArea(c,
+                 CGRectMake(b.origin.x * scale, h - NSMaxY(b) * scale, b.size.width * scale,
+                            b.size.height * scale),
+                 16 * scale);
+    }
+    [self drawRedactions];
+    [NSGraphicsContext restoreGraphicsState];
+    CGImageRef image = CGBitmapContextCreateImage(c);
+    CGContextRelease(c);
+    return image;
+}
+- (void)drawMarks {
+    for (NSUInteger i = 0; i < self.shapeCount; i++) {
+        Shape s = [self shapeAt:i];
+        if (isEffect(s.kind))
+            continue;
         NSRect rect = NSMakeRect(MIN(s.x, s.u), MIN(s.y, s.v), abs(s.x - s.u), abs(s.y - s.v));
         NSBezierPath *p = [NSBezierPath bezierPath];
-        if (s.kind == 0) {
+        if (s.kind == ArrowTool) {
             [p moveToPoint:NSMakePoint(s.x, s.y)];
             [p lineToPoint:NSMakePoint(s.u, s.v)];
             double angle = atan2(s.v - s.y, s.u - s.x);
@@ -152,12 +298,40 @@ static void render(CGImageRef image, NSData *marks) {
                 [p lineToPoint:NSMakePoint(s.u - 20 * cos(angle + side * .5),
                                            s.v - 20 * sin(angle + side * .5))];
             }
-        } else if (s.kind == 1)
+        } else if (s.kind == BoxTool)
             [p appendBezierPathWithRect:rect];
         else
             [p appendBezierPathWithOvalInRect:rect];
         p.lineWidth = 4;
+        [shapeColor(s.color) setStroke];
         [p stroke];
+    }
+    [self drawRedactions];
+}
+@end
+
+// A round swatch. The ring marks the color in use.
+@interface Swatch : NSButton
+@property uint32_t color;
+@property BOOL chosen;
+@end
+@implementation Swatch
+- (NSSize)intrinsicContentSize {
+    return NSMakeSize(24, 24);
+}
+- (void)drawRect:(NSRect)dirty {
+    NSRect r = NSMakeRect(NSMidX(self.bounds) - 8, NSMidY(self.bounds) - 8, 16, 16);
+    CGFloat strength = self.enabled ? 1 : .3;
+    [[shapeColor(self.color) colorWithAlphaComponent:strength] setFill];
+    NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:r];
+    [dot fill];
+    [[NSColor.labelColor colorWithAlphaComponent:.3 * strength] setStroke];
+    [dot stroke];
+    if (self.chosen && self.enabled) {
+        NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(r, -3, -3)];
+        ring.lineWidth = 2;
+        [NSColor.labelColor setStroke];
+        [ring stroke];
     }
 }
 @end
@@ -170,6 +344,9 @@ static void render(CGImageRef image, NSData *marks) {
 @property LibraryGrid *grid;
 @property NSScrollView *sidebar, *gridScroll;
 @property NSStackView *bar;
+@property NSArray<Swatch *> *swatches;
+@property NSColorWell *well;
+@property BOOL testing;
 @property NSSegmentedControl *layout;
 @property NSArray<NSView *> *editorViews;
 @property Canvas *canvas;
@@ -308,6 +485,29 @@ static void render(CGImageRef image, NSData *marks) {
 }
 - (void)tool:(NSSegmentedControl *)s {
     self.canvas.tool = (int)s.selectedSegment;
+    for (Swatch *swatch in self.swatches) {
+        swatch.enabled = !isEffect(self.canvas.tool);
+        swatch.needsDisplay = YES;
+    }
+    self.well.enabled = !isEffect(self.canvas.tool);
+}
+// Applies to the next shape. Shapes already drawn keep theirs.
+- (void)useColor:(uint32_t)color {
+    self.canvas.color = color;
+    for (Swatch *swatch in self.swatches) {
+        swatch.chosen = swatch.color == color;
+        swatch.accessibilityValue = @(swatch.chosen);
+        swatch.needsDisplay = YES;
+    }
+    self.well.color = shapeColor(color);
+    if (!self.testing)
+        [NSUserDefaults.standardUserDefaults setInteger:color forKey:@"ShapeColor"];
+}
+- (void)pickSwatch:(Swatch *)swatch {
+    [self useColor:swatch.color];
+}
+- (void)pickColor:(NSColorWell *)well {
+    [self useColor:shapeValue(well.color)];
 }
 - (void)undo:(id)sender {
     if (self.canvas.marks.length) {
@@ -563,6 +763,7 @@ static void render(CGImageRef image, NSData *marks) {
         return;
     }
     BOOL testing = [args[1] isEqual:@"--self-test"];
+    self.testing = testing;
     self.ask = ^NSModalResponse(NSAlert *alert) {
       return [alert runModal];
     };
@@ -639,15 +840,46 @@ static void render(CGImageRef image, NSData *marks) {
     self.gridScroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     self.gridScroll.hidden = YES;
     [root addSubview:self.gridScroll];
-    self.canvas = [[Canvas alloc] initWithFrame:NSMakeRect(190, 34, 770, 532)];
+    self.canvas = [[Canvas alloc] initWithFrame:NSMakeRect(190, 34, 770, 500)];
     self.canvas.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [root addSubview:self.canvas];
     NSSegmentedControl *tools =
-        [NSSegmentedControl segmentedControlWithLabels:@[ @"Arrow", @"Box", @"Circle" ]
+        [NSSegmentedControl segmentedControlWithLabels:@[ @"Arrow", @"Box", @"Circle", @"Blur", @"Redact" ]
                                           trackingMode:NSSegmentSwitchTrackingSelectOne
                                                 target:self
                                                 action:@selector(tool:)];
     tools.selectedSegment = 0;
+    [tools setToolTip:@"Soften part of the image. Use Redact for private details." forSegment:BlurTool];
+    [tools setToolTip:@"Cover private details with a solid black block" forSegment:RedactTool];
+    NSMutableArray *swatches = [NSMutableArray array];
+    for (int i = 0; i < paletteCount; i++) {
+        Swatch *swatch = [Swatch buttonWithTitle:@"" target:self action:@selector(pickSwatch:)];
+        swatch.color = palette[i].color;
+        swatch.toolTip = swatch.accessibilityLabel = palette[i].name;
+        [swatches addObject:swatch];
+    }
+    self.swatches = swatches;
+    self.well = [NSColorWell new];
+    self.well.target = self;
+    self.well.action = @selector(pickColor:);
+    self.well.toolTip = self.well.accessibilityLabel = @"Custom color";
+    if (@available(macOS 13, *))
+        self.well.colorWellStyle = NSColorWellStyleMinimal;
+    [self.well.widthAnchor constraintEqualToConstant:38].active = YES;
+    [self.well.heightAnchor constraintEqualToConstant:24].active = YES;
+    NSStackView *colors = [NSStackView stackViewWithViews:swatches];
+    colors.spacing = 2;
+    [colors addArrangedSubview:self.well];
+    [colors setCustomSpacing:8 afterView:swatches.lastObject];
+    NSStackView *drawing = [NSStackView stackViewWithViews:@[ tools, colors ]];
+    drawing.spacing = 18;
+    drawing.frame = NSMakeRect(210, 537, drawing.fittingSize.width, 34);
+    drawing.autoresizingMask = NSViewMinYMargin;
+    [root addSubview:drawing];
+    NSNumber *color = testing ? nil : [NSUserDefaults.standardUserDefaults objectForKey:@"ShapeColor"];
+    BOOL known = [color isKindOfClass:NSNumber.class] && color.integerValue >= 0 &&
+                 color.integerValue <= 0xffffff;
+    [self useColor:known ? color.unsignedIntValue : palette[0].color];
     self.pinButton = [NSButton buttonWithTitle:@"Pin" target:self action:@selector(pin:)];
     self.pinButton.enabled = NO;
     self.layout = layoutSwitch(self, @selector(switchLayout:), @"Editor", @"sidebar.left");
@@ -667,12 +899,12 @@ static void render(CGImageRef image, NSData *marks) {
     NSButton *copy = button(@"Copy", @selector(copyImage:), @"c", @"Copy the image (⌘C)");
     NSButton *saveCopy = button(@"Save Copy", @selector(saveCopy:), @"", @"Keep the original");
     NSButton *delete = button(@"Delete", @selector(removeSelected:), @"\b", @"Move to Trash (⌘⌫)");
-    self.editorViews = @[ tools, self.pinButton, undo, copy, self.saveButton, saveCopy ];
+    self.editorViews = @[ drawing, self.pinButton, undo, copy, self.saveButton, saveCopy ];
     NSStackView *bar = [NSStackView stackViewWithViews:@[
-        self.layout, tools, self.pinButton, undo, copy, self.saveButton, saveCopy, self.selectAll,
+        self.layout, self.pinButton, undo, copy, self.saveButton, saveCopy, self.selectAll,
         delete
     ]];
-    bar.frame = NSMakeRect(210, 573, 740, 34);
+    bar.frame = NSMakeRect(210, 575, 740, 34);
     bar.autoresizingMask = NSViewMinYMargin;
     self.bar = bar;
     [root addSubview:bar];
@@ -699,7 +931,8 @@ static void render(CGImageRef image, NSData *marks) {
     [self showGrid:!testing && [NSUserDefaults.standardUserDefaults boolForKey:@"StudioGrid"]];
     [self refresh];
     if (testing) {
-        BOOL passed = [self exerciseStudio] && [self exercisePhotos] && [self exerciseLibrary];
+        BOOL passed = [self exerciseStudio] && [self exercisePhotos] && [self exerciseEffects] &&
+                      [self exerciseLibrary];
         [NSFileManager.defaultManager removeItemAtURL:self.folder error:nil];
         puts(passed ? "Studio fixture passed" : "Studio fixture failed");
         exit(passed ? 0 : 1);
@@ -822,7 +1055,7 @@ static void render(CGImageRef image, NSData *marks) {
                   fabs(top.greenComponent - expected.greenComponent) < .03 &&
                   fabs(top.blueComponent - expected.blueComponent) < .03 &&
                   bottom.redComponent > .97 && bottom.blueComponent > .97;
-        Shape box = {1, 20, 100, 100, 160};
+        Shape box = {BoxTool, 20, 100, 100, 160, palette[0].color};
         [self.canvas.marks appendBytes:&box length:sizeof box];
         passed &= !self.saveButton.enabled && ![self writeInPlace];
         [self saveCopy:nil];
@@ -849,6 +1082,99 @@ static void render(CGImageRef image, NSData *marks) {
     [self openFile:@"Broken.jpg"];
     return passed && !self.canvas.image && !self.png &&
            [self.status.stringValue isEqual:@"Cannot open this image."];
+}
+// Colors, Blur and Redact. What the canvas shows has to match the exported file.
+- (BOOL)exerciseEffects {
+    // Stripes stand in for text.
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef c = CGBitmapContextCreate(NULL, 400, 240, 8, 0, space,
+                                           (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    CGContextSetRGBFillColor(c, 1, 1, 1, 1);
+    CGContextFillRect(c, CGRectMake(0, 0, 400, 240));
+    CGContextSetRGBFillColor(c, 0, 0, 0, 1);
+    for (int x = 0; x < 400; x += 8)
+        CGContextFillRect(c, CGRectMake(x, 0, 4, 240));
+    NSBitmapImageRep *shot =
+        [[NSBitmapImageRep alloc] initWithCGImage:(__bridge CGImageRef)CFBridgingRelease(
+                                                      CGBitmapContextCreateImage(c))];
+    CGContextRelease(c);
+    [[shot representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+        writeToURL:[self.folder URLByAppendingPathComponent:@"Stripes.png"]
+        atomically:NO];
+    self.canvas.marks = [NSMutableData data];
+    [self openFile:@"Stripes.png"];
+    NSSegmentedControl *tools = [NSSegmentedControl new];
+    tools.segmentCount = 5;
+    tools.selectedSegment = BoxTool;
+    [self tool:tools];
+    [self.swatches[4] performClick:nil];
+    BOOL passed = self.canvas.color == 0x2068de && self.swatches[4].chosen &&
+                  !self.swatches[0].chosen && shapeValue(self.well.color) == 0x2068de;
+    self.well.color = shapeColor(0x12ab34);
+    [self pickColor:self.well];
+    passed &= self.canvas.color == 0x12ab34 && !self.swatches[4].chosen;
+    tools.selectedSegment = BlurTool;
+    [self tool:tools];
+    passed &= !self.swatches[0].enabled && !self.well.enabled;
+    Shape shapes[] = {{BoxTool, 20, 20, 120, 100, 0x2068de},
+                      {BoxTool, 20, 130, 120, 220, 0x1b9d63},
+                      {BlurTool, 160, 20, 270, 220, 0},
+                      {RedactTool, 399, 239, 300, 120, 0}};
+    [self.canvas.marks appendBytes:shapes length:sizeof shapes];
+    // Read both as sRGB, whatever the display uses.
+    NSData * (^pixels)(CGImageRef) = ^NSData *(CGImageRef image) {
+      size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+      NSMutableData *data = [NSMutableData dataWithLength:w * h * 4];
+      CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+      CGContextRef context =
+          CGBitmapContextCreate(data.mutableBytes, w, h, 8, w * 4, srgb,
+                                (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+      CGColorSpaceRelease(srgb);
+      CGContextDrawImage(context, CGRectMake(0, 0, w, h), image);
+      CGContextRelease(context);
+      return data;
+    };
+    NSData *file = pixels([NSBitmapImageRep imageRepWithData:self.png].CGImage);
+    CGImageRef preview = [self.canvas copyPreview];
+    size_t wide = CGImageGetWidth(preview);
+    NSData *seen = pixels(preview);
+    CGImageRelease(preview);
+    double scale = wide / 400.;
+    uint32_t (^at)(NSData *, double, double, double) =
+        ^uint32_t(NSData *data, double x, double y, double s) {
+          const unsigned char *b = data.bytes;
+          b += ((size_t)((y + .5) * s) * (size_t)lround(400 * s) + (size_t)((x + .5) * s)) * 4;
+          return (uint32_t)b[0] << 16 | (uint32_t)b[1] << 8 | b[2];
+        };
+    BOOL (^near)(uint32_t, uint32_t) = ^BOOL(uint32_t a, uint32_t b) {
+      for (int shift = 0; shift < 24; shift += 8)
+          if (abs((int)(a >> shift & 255) - (int)(b >> shift & 255)) > 14)
+              return NO;
+      return YES;
+    };
+    passed &= at(file, 20, 60, 1) == 0x2068de && at(file, 20, 180, 1) == 0x1b9d63;
+    passed &= at(file, 399, 239, 1) == 0 && at(file, 350, 180, 1) == 0 &&
+              at(file, 300, 120, 1) == 0 && at(file, 298, 180, 1) != at(file, 294, 180, 1);
+    for (int x = 190; x <= 240; x += 3)
+        passed &= near(at(file, x, 120, 1), 0x808080);
+    const int points[][2] = {{20, 60},   {20, 180},  {200, 120}, {170, 40}, {262, 205},
+                             {350, 180}, {397, 237}, {146, 60},  {150, 60}, {286, 40}};
+    for (int i = 0; i < 10; i++)
+        if (!near(at(file, points[i][0], points[i][1], 1),
+                  at(seen, points[i][0], points[i][1], scale))) {
+            printf("Preview differs at %d,%d: file %06x, canvas %06x\n", points[i][0],
+                   points[i][1], at(file, points[i][0], points[i][1], 1),
+                   at(seen, points[i][0], points[i][1], scale));
+            passed = NO;
+        }
+    self.canvas.marks = [NSMutableData data];
+    tools.selectedSegment = ArrowTool;
+    [self tool:tools];
+    [self useColor:palette[0].color];
+    if (!passed)
+        puts("Effects check failed");
+    return passed;
 }
 // Save in place, closing prompts, Trash and the grid, using disposable files only.
 - (BOOL)exerciseLibrary {
@@ -894,7 +1220,7 @@ static void render(CGImageRef image, NSData *marks) {
     [self openFile:@"0.png"];
     NSURL *file = self.current;
     CaptureMarker m;
-    Shape box = {1, 20, 20, 60, 45};
+    Shape box = {BoxTool, 20, 20, 60, 45, palette[0].color};
     BOOL (^edited)(void) = ^BOOL {
       NSBitmapImageRep *r = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfURL:file]];
       NSColor *plain = [r colorAtX:5 y:5];

@@ -34,7 +34,7 @@ fn main() {
                 .success());
             println!("cargo:rustc-link-arg-bin={binary}={}", object.display());
         }
-        for framework in ["Cocoa", "Carbon", "ImageIO", "CoreGraphics", "QuartzCore"] {
+        for framework in ["Cocoa", "Carbon", "ImageIO", "CoreGraphics", "QuartzCore", "Accelerate"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
         println!("cargo:rustc-link-lib=objc");
