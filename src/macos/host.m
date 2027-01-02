@@ -192,6 +192,7 @@ static NSImage *menuIcon(BOOL dot) {
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     self.folder = [[self preferences] stringForKey:@"CaptureFolder"]
                       ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Pictures/Silicon"];
+    applyTheme();
     self.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     self.icon = menuIcon(NO);
     self.item.button.image = self.icon;
@@ -943,6 +944,41 @@ static NSArray<NSString *> *resetArguments(NSString *identifier) {
     else
         [self.updater checkNow];
 }
+// Sits in the title bar, so it stays in the corner on both pages.
+- (void)addThemeSwitch {
+    NSArray *names = @[ @"Match the Mac", @"Light", @"Dark" ],
+            *symbols = @[ @"display", @"sun.max", @"moon" ];
+    NSMutableArray *images = [NSMutableArray array];
+    for (int i = 0; i < 3; i++)
+        [images addObject:[NSImage imageWithSystemSymbolName:symbols[i]
+                                    accessibilityDescription:names[i]]];
+    NSSegmentedControl *themes =
+        [NSSegmentedControl segmentedControlWithImages:images
+                                          trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                target:self
+                                                action:@selector(pickTheme:)];
+    themes.controlSize = NSControlSizeSmall;
+    themes.accessibilityLabel = @"Theme";
+    for (int i = 0; i < 3; i++) {
+        [themes setWidth:28 forSegment:i];
+        [themes setToolTip:names[i] forSegment:i];
+    }
+    themes.selectedSegment = savedTheme();
+    [themes sizeToFit];
+    NSSize size = themes.frame.size;
+    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, size.width + 10, 28)];
+    [themes setFrameOrigin:NSMakePoint(0, (28 - size.height) / 2)];
+    themes.autoresizingMask = NSViewMinYMargin | NSViewMaxYMargin;
+    [box addSubview:themes];
+    NSTitlebarAccessoryViewController *corner = [NSTitlebarAccessoryViewController new];
+    corner.layoutAttribute = NSLayoutAttributeRight;
+    corner.view = box;
+    [self.library addTitlebarAccessoryViewController:corner];
+}
+- (void)pickTheme:(NSSegmentedControl *)themes {
+    [self.preferences setInteger:themes.selectedSegment forKey:themeKey];
+    applyTheme();
+}
 - (void)showPage:(BOOL)settings {
     [self dismissPanel];
     if (!self.library) {
@@ -954,6 +990,7 @@ static NSArray<NSString *> *resetArguments(NSString *identifier) {
                           defer:NO];
         self.library.releasedWhenClosed = NO;
         self.library.delegate = self;
+        [self addThemeSwitch];
         [self.library center];
     }
     self.library.title = settings ? @"Silicon — Settings" : @"Silicon — History";
