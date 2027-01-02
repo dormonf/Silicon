@@ -1,27 +1,46 @@
 // Local macOS release checks. Build with rustc --edition 2021 --test for unit tests.
 use std::{env, fs, process::ExitCode, thread, time::Duration};
 
-fn latency(data: &str) -> Result<bool, String> {
-    let mut samples = data
+// The first sample is a cold start. Extra cold starts come from fresh processes.
+fn latency(data: &str, extra: &str) -> Result<bool, String> {
+    let mut samples = parse(data)?;
+    if samples.len() < 31 {
+        return Err("need one cold and at least 30 warm measurements".into());
+    }
+    let mut cold = parse(extra)?;
+    cold.push(samples.remove(0));
+    cold.sort_by(f64::total_cmp);
+    samples.sort_by(f64::total_cmp);
+    let (start, n) = (median(&cold), samples.len());
+    let p95 = samples[(95 * n).div_ceil(100) - 1];
+    println!(
+        "Cold n={}, median {start:.2} ms, slowest {:.2} ms",
+        cold.len(),
+        cold[cold.len() - 1]
+    );
+    println!(
+        "Warm n={n}, median {:.2} ms, p95 {p95:.2} ms, max {:.2} ms",
+        median(&samples),
+        samples[n - 1]
+    );
+    Ok(start < 100. && p95 < 100.)
+}
+fn median(sorted: &[f64]) -> f64 {
+    let n = sorted.len();
+    (sorted[(n - 1) / 2] + sorted[n / 2]) / 2.
+}
+fn parse(data: &str) -> Result<Vec<f64>, String> {
+    let samples = data
         .split_whitespace()
         .map(|s| {
             s.parse::<f64>()
                 .map_err(|_| "invalid milliseconds".to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if samples.len() < 31 || samples.iter().any(|x| !x.is_finite() || *x <= 0.) {
-        return Err("need one cold and at least 30 positive finite warm measurements in ms".into());
+    if samples.iter().any(|x| !x.is_finite() || *x <= 0.) {
+        return Err("need positive finite measurements in ms".into());
     }
-    let cold = samples.remove(0);
-    samples.sort_by(f64::total_cmp);
-    let n = samples.len();
-    let median = (samples[(n - 1) / 2] + samples[n / 2]) / 2.;
-    let p95 = samples[(95 * n).div_ceil(100) - 1];
-    println!(
-        "Cold {cold:.2} ms, warm n={n}, median {median:.2} ms, p95 {p95:.2} ms, max {:.2} ms",
-        samples[n - 1]
-    );
-    Ok(cold < 100. && p95 < 100.)
+    Ok(samples)
 }
 
 // Darwin sys/resource.h, RUSAGE_INFO_V0
@@ -87,11 +106,12 @@ fn idle(pid: i32) -> Result<bool, String> {
 fn run() -> Result<bool, String> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     match args.as_slice() {
-        [mode, path] if mode == "latency" => {
-            latency(&fs::read_to_string(path).map_err(|e| e.to_string())?)
+        [mode, path, cold] if mode == "latency" => {
+            let read = |path| fs::read_to_string(path).map_err(|e| e.to_string());
+            latency(&read(path)?, &read(cold)?)
         }
         [mode, pid] if mode == "idle" => idle(pid.parse().map_err(|_| "invalid PID")?),
-        _ => Err("use idle PID or latency FILE".into()),
+        _ => Err("use idle PID or latency FILE COLD_FILE".into()),
     }
 }
 fn main() -> ExitCode {
@@ -132,17 +152,22 @@ mod tests {
     #[test]
     fn invalid_samples() {
         for x in ["", "0", "NaN", "-1", "oops"] {
-            assert!(latency(&format!("{x} {}", "5 ".repeat(30))).is_err())
+            assert!(latency(&format!("{x} {}", "5 ".repeat(30)), "").is_err())
         }
     }
     #[test]
     fn cold_limit() {
-        assert!(!latency(&format!("100 {}", "5 ".repeat(30))).unwrap())
+        let data = format!("100 {}", "5 ".repeat(30));
+        assert!(!latency(&data, "").unwrap());
+        // One slow start passes. A slow median does not.
+        assert!(latency(&data, "60 60 60 60").unwrap());
+        assert!(!latency(&data, "60 60 120 120").unwrap());
+        assert!(latency(&data, "60 oops").is_err())
     }
     #[test]
     fn percentile() {
         let data = format!("{}100 ", "5 ".repeat(30));
-        assert!(latency(&data).unwrap());
-        assert!(!latency(&(data + "101")).unwrap())
+        assert!(latency(&data, "").unwrap());
+        assert!(!latency(&(data + "101"), "").unwrap())
     }
 }

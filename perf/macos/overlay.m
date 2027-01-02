@@ -22,7 +22,9 @@
         self.shown = link.targetTimestamp;
 }
 @end
-int main(void) {
+int main(int argc, const char **argv) {
+    // One start per process measures a cold start. 31 in a row measure warm ones.
+    int starts = argc == 2 ? atoi(argv[1]) : 31;
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
@@ -33,7 +35,7 @@ int main(void) {
         if (CGDisplayIsAsleep(CGMainDisplayID()) ||
             [session[@"CGSSessionScreenIsLocked"] boolValue])
             return 3;
-        for (int i = 0; i < 31; i++) {
+        for (int i = 0; i < starts; i++) {
             @autoreleasepool {
                 QuietPicker *picker = [QuietPicker new];
                 double start = CACurrentMediaTime();
