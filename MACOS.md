@@ -60,6 +60,7 @@ The app reads a signed [Mac feed](packaging/macos/appcast.xml) over HTTPS from G
 
 | Mac version | Build | Changes |
 | --- | --- | --- |
+| 1.1.14-preview.1 | 10 | Light, dark and system theme switch |
 | 1.1.13-preview.1 | 9 | Move, resize and edit shapes in Studio, redo, and line, pen, highlight and crop |
 | 1.1.12-preview.1 | 8 | Text and numbered steps in Studio |
 | 1.1.11-preview.1 | 7 | Hourly update checks, and a menu bar dot and Install button when one is waiting |
