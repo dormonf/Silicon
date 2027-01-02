@@ -50,7 +50,7 @@ Only original PNG captures marked by this version of Silicon are eligible. Use *
 
 ## Mac versions and updates
 
-Choose **Update** at the bottom of History or Settings to check now. On macOS 12 and later, [Sparkle](https://sparkle-project.org/) asks whether to check for updates automatically. Change this under **Settings → Mac updates → Updates…**. Choose manual checks, daily notifications, or daily checks with background downloads and installation when you quit. Close Studio and finish any capture first. macOS may require authorization to replace the app.
+Choose **Update** at the bottom of History or Settings to check now. On macOS 12 and later, [Sparkle](https://sparkle-project.org/) asks whether to check for updates automatically. Change this under **Settings → Mac updates → Updates…**. Choose manual checks, hourly checks with a notice, or hourly checks with background downloads and installation when you quit. When an update is waiting, the menu bar camera gets a dot and its menu shows an **Install** button, so you do not have to quit first. Close Studio and finish any capture first. macOS may require authorization to replace the app.
 
 The app reads a signed [Mac feed](packaging/macos/appcast.xml) over HTTPS from GitHub. It includes previews. Windows uses a separate update channel. On macOS 11, Silicon retains the manual GitHub release checker. Users upgrading from 1.1.6 or earlier must replace the app manually once to get Sparkle.
 

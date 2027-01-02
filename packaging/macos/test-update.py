@@ -89,6 +89,10 @@ def test(root, url, signer, key, public, damaged, signing, stable):
     if damaged == 'feed':
         feed.write_bytes(feed.read_bytes().replace(b'<title>', b'<title>Altered '))
     run(['defaults','write',ident,'Marker','preserve'])
+    # A check two hours ago must not hold back the next one until tomorrow.
+    run(['defaults','write',ident,'SUHasLaunchedBefore','-bool','true'])
+    run(['defaults','write',ident,'SULastCheckTime','-date',
+         time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 7200))])
     with log.open('w') as out:
         process = subprocess.Popen([app / 'Contents/MacOS/Silicon'], stdout=out, stderr=out)
     try:
@@ -96,6 +100,7 @@ def test(root, url, signer, key, public, damaged, signing, stable):
         wait_for(lambda: ready in log.read_text() or 'Silicon update stopped' in log.read_text(), log)
         print(log.read_text(), flush=True)
         assert (ready in log.read_text()) == (not damaged)
+        assert ('Silicon update offered: 1.1.8' in log.read_text()) == (not damaged)
         run(['osascript','-l','JavaScript','-e',
              f'ObjC.import("AppKit"); $.NSRunningApplication.runningApplicationWithProcessIdentifier({process.pid}).terminate'])
         process.wait(timeout=15)

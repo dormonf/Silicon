@@ -50,11 +50,13 @@ static void waitFor(BOOL (^ready)(void)) {
 }
 @interface FixtureUpdater : NSObject <SiliconUpdater>
 @property BOOL installPending;
+@property NSString *offered;
+@property(copy) void (^changed)(void);
 @property NSUInteger checks, configurations;
 @end
 @implementation FixtureUpdater
 - (BOOL)startWithBusyCheck:(BOOL (^)(void))busy { return YES; }
-- (NSString *)mode { return @"Check daily and install on quit"; }
+- (NSString *)mode { return @"Check hourly and install on quit"; }
 - (void)checkNow { self.checks++; }
 - (void)configure { self.configurations++; }
 @end
@@ -237,6 +239,32 @@ int main(void) {
         app.cleaning = YES;
         assert(app.updateBusy);
         app.cleaning = NO;
+        // A waiting update shows in the open window, the menu bar and the panel.
+        assert([app.updateButton.title isEqual:@"Update"]);
+        updater.offered = @"1.1.11";
+        [app showOffer];
+        assert([app.updateButton.title isEqual:@"Install 1.1.11"]);
+        NSData *dotted = app.icon.TIFFRepresentation;
+        assert(dotted.length);
+        NSButton * (^offer)(void) = ^NSButton * {
+          for (NSButton *view in app.panel.contentView.subviews)
+              if ([view isKindOfClass:NSButton.class] && view.action == @selector(installUpdate:))
+                  return view;
+          return nil;
+        };
+        [app togglePanel:nil];
+        assert(offer() && NSMaxY(offer().frame) < NSMaxY(app.panel.contentView.bounds));
+        [offer() performClick:nil];
+        assert(!app.panel && updater.checks == 2);
+        [app history:nil];
+        assert([app.updateButton.title isEqual:@"Install 1.1.11"]);
+        updater.offered = nil;
+        [app showOffer];
+        assert([app.updateButton.title isEqual:@"Update"]);
+        assert(![app.icon.TIFFRepresentation isEqual:dotted]);
+        [app togglePanel:nil];
+        assert(app.panel && !offer());
+        [app dismissPanel];
         app.updater = nil;
         [app history:nil];
         checkUpdateButton(app.library);
