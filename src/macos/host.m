@@ -1,4 +1,5 @@
 #import "updates.h"
+#import "updater.h"
 #import "recent.h"
 #import "region.h"
 #import "retention.h"
@@ -22,6 +23,7 @@ static void message(NSString *text) {
     EventHotKeyRef bindings[3];
 }
 @property NSStatusItem *item;
+@property id<SiliconUpdater> updater;
 @property NSArray *actions;
 @property NSString *folder;
 @property BOOL busy, cleaning, asked;
@@ -116,6 +118,22 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     [NSUserDefaults.standardUserDefaults setObject:letters forKey:@"CaptureKeys"];
     [self bind];
 }
+- (BOOL)updateBusy {
+    return self.busy || self.cleaning || self.studio.running || self.picker != nil;
+}
+- (void)startUpdates {
+    if (@available(macOS 12, *)) {
+        NSURL *url = [NSBundle.mainBundle.builtInPlugInsURL
+            URLByAppendingPathComponent:@"SiliconUpdates.bundle"];
+        NSBundle *bundle = [NSBundle bundleWithURL:url];
+        id<SiliconUpdater> updater = [[bundle.principalClass alloc] init];
+        __weak SiliconMenu *owner = self;
+        if ([updater startWithBusyCheck:^BOOL {
+              return owner.updateBusy;
+            }])
+            self.updater = updater;
+    }
+}
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     self.folder = [[self preferences] stringForKey:@"CaptureFolder"]
                       ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Pictures/Silicon"];
@@ -143,7 +161,20 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     self.item.button.target = self;
     self.item.button.action = @selector(togglePanel:);
     self.actions = @[ @"Capture Region", @"Capture Window", @"Capture Main Display" ];
+    // Test apps have an isolated identity and never touch hotkeys or the capture folder.
+    if ([NSBundle.mainBundle.bundleIdentifier hasPrefix:@"org.silicon.fixture."]) {
+        [self startUpdates];
+        NSLog(@"Fixture updater: %@", self.updater.mode);
+        return;
+    }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--idle-check"]) {
+        // Include the loaded updater in idle measurements without real checks or user defaults.
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        NSMutableDictionary *args = [[defaults volatileDomainForName:NSArgumentDomain] mutableCopy];
+        args[@"SUEnableAutomaticChecks"] = @NO;
+        [defaults removeVolatileDomainForName:NSArgumentDomain];
+        [defaults setVolatileDomain:args forName:NSArgumentDomain];
+        [self startUpdates];
         self.item.button.enabled = NO;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 130 * NSEC_PER_SEC),
                        dispatch_get_main_queue(), ^{
@@ -157,6 +188,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         [self.preferences setBool:YES forKey:@"CompletedGuideV1"];
     }
     [self scheduleCleanup];
+    [self startUpdates];
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--request-screen-access"] &&
         !CGPreflightScreenCaptureAccess()) {
         self.asked = YES;
@@ -177,10 +209,11 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     NSAlert *alert = [NSAlert new];
     alert.messageText = @"This copy of Silicon needs screen recording access.";
     alert.informativeText = @"In Privacy & Security → Screen & System Audio Recording, allow "
-                            @"Silicon. If it’s already enabled, remove the old Silicon entry and "
-                            @"add this copy from Finder. Quit and reopen Silicon after the change.";
+                            @"Silicon. If it’s already enabled, choose Repair Access to reset the "
+                            @"old entry. Quit and reopen Silicon after the change.";
     [alert addButtonWithTitle:@"Open Settings"];
     [alert addButtonWithTitle:@"Show App in Finder"];
+    [alert addButtonWithTitle:@"Repair Access…"];
     [alert addButtonWithTitle:@"Cancel"];
     [NSApp activateIgnoringOtherApps:YES];
     NSModalResponse answer = [alert runModal];
@@ -191,6 +224,50 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     else if (answer == NSAlertSecondButtonReturn)
         [NSWorkspace.sharedWorkspace
             activateFileViewerSelectingURLs:@[ NSBundle.mainBundle.bundleURL ]];
+    else if (answer == NSAlertThirdButtonReturn)
+        [self repairAccess];
+}
+
+static NSArray<NSString *> *resetArguments(NSString *identifier) {
+    if (![identifier isEqual:@"com.github.gunter1235.silicon"])
+        return nil;
+    return @[ @"reset", @"ScreenCapture", identifier ];
+}
+
+- (void)repairAccess {
+    if (CGPreflightScreenCaptureAccess() || self.updateBusy)
+        return;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Reset Silicon’s Screen Recording permission?";
+    alert.informativeText =
+        @"Use this if an older copy of Silicon is still listed. Only Silicon’s Screen Recording "
+        @"entry will be removed. You’ll need to authorize this copy again in System Settings.";
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert addButtonWithTitle:@"Reset and Request Access"];
+    if (alert.runModal != NSAlertSecondButtonReturn || CGPreflightScreenCaptureAccess())
+        return;
+    NSArray *arguments = resetArguments(NSBundle.mainBundle.bundleIdentifier);
+    if (!arguments)
+        return;
+    NSTask *reset = [NSTask new];
+    reset.executableURL = [NSURL fileURLWithPath:@"/usr/bin/tccutil"];
+    reset.arguments = arguments;
+    reset.terminationHandler = ^(NSTask *task) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (task.terminationStatus != 0) {
+            message(@"Couldn’t reset access. Remove Silicon from Screen Recording in System "
+                    @"Settings, then reopen Silicon.");
+            return;
+        }
+        self.asked = YES;
+        if (!CGRequestScreenCaptureAccess())
+            message(@"Enable Silicon in System Settings → Privacy & Security → Screen Recording. "
+                    @"Quit and reopen Silicon if asked.");
+      });
+    };
+    if (![reset launchAndReturnError:nil])
+        message(@"Couldn’t start the permission reset. Remove the old Silicon entry in System "
+                @"Settings.");
 }
 - (void)selectAge:(NSPopUpButton *)menu {
     self.customDays.enabled = menu.selectedTag == -1;
@@ -467,6 +544,10 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     });
 }
 - (void)quit:(id)sender {
+    if (self.updater.installPending && self.updateBusy) {
+        message(@"An update is ready. Finish capturing and close Studio before quitting to install it.");
+        return;
+    }
     [NSApp terminate:nil];
 }
 - (NSAlert *)guide {
@@ -780,7 +861,12 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     [self showPage:YES];
 }
 - (void)checkUpdate:(NSButton *)sender {
-    checkMacUpdate(sender);
+    if (!self.updater)
+        checkMacUpdate(sender);
+    else if (self.updateBusy)
+        message(@"Finish capturing and close Studio before checking for an update.");
+    else
+        [self.updater checkNow];
 }
 - (void)showPage:(BOOL)settings {
     [self dismissPanel];
@@ -826,7 +912,7 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         NSInteger days = [self.preferences integerForKey:@"KeepDays"];
         NSArray *titles = @[
             @"Screenshot folder", @"Capture shortcuts", @"Automatic cleanup", @"Screen recording",
-            @"Getting started", @"Region style"
+            @"Getting started", @"Region style", @"Mac updates"
         ];
         NSArray *details = @[
             self.folder.stringByAbbreviatingWithTildeInPath,
@@ -835,16 +921,16 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
                  : @"Keep forever",
             CGPreflightScreenCaptureAccess() ? @"Allowed" : @"Access required to capture",
             @"Learn how to capture, edit and share",
-            self.siliconStyle ? @"Silicon" : @"macOS"
+            self.siliconStyle ? @"Silicon" : @"macOS", self.updater.mode ?: @"Manual checks only"
         ];
         NSArray *buttons = @[
             @"Choose Folder…", @"Shortcuts…", @"Cleanup…", @"Check Access…", @"Show Guide",
-            @"Choose Style…"
+            @"Choose Style…", @"Updates…"
         ];
-        NSArray *order = @[ @0, @1, @5, @2, @3, @4 ];
+        NSArray *order = self.updater ? @[ @0, @1, @5, @2, @3, @6, @4 ] : @[ @0, @1, @5, @2, @3, @4 ];
         for (NSUInteger slot = 0; slot < order.count; slot++) {
             int i = [order[slot] intValue];
-            CGFloat y = 349 - slot * 64.0;
+            CGFloat y = 349 - slot * (self.updater ? 54.0 : 64.0);
             caption(root, titles[i], NSMakeRect(188, y + 17, 330, 22), 15, YES);
             caption(root, details[i], NSMakeRect(188, y - 6, i ? 330 : 300, 21), 13, NO).toolTip =
                 details[i];
@@ -1005,6 +1091,9 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
     case 3:
         [self permission:sender];
         return;
+    case 6:
+        [self.updater configure];
+        break;
     case 5:
         [self regionStyle:sender];
         break;
@@ -1157,8 +1246,8 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
                   return;
               }
           } else {
-              [self permission:nil];
               self.busy = NO;
+              [self permission:nil];
               return;
           }
       }

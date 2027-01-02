@@ -48,12 +48,13 @@ Only original PNG captures marked by this version of Silicon are eligible. Use *
 
 ## Mac versions and updates
 
-Choose **Update** at the bottom of the History or Settings sidebar. Silicon checks the 100 most recent GitHub releases only when asked. It looks for a published `macos-vX.Y.Z` or `macos-vX.Y.Z-preview.N` with an uploaded `Silicon-macOS-arm64.dmg`. The highest version wins, with a final release taking precedence over previews of the same version. Windows tags are ignored.
+Choose **Update** at the bottom of History or Settings to check now. On macOS 12 and later, [Sparkle](https://sparkle-project.org/) asks whether to check for updates automatically. Change this under **Settings → Mac updates → Updates…**. Choose manual checks, daily notifications, or daily checks with background downloads and installation when you quit. Close Studio and finish any capture first. macOS may require authorization to replace the app.
 
-Choose **Download DMG** to open the download in your browser. Save edits, quit Studio and Silicon, then drag Silicon to Applications and replace the old copy. Keep your screenshot folder and preferences. Ad hoc builds may require Screen Recording approval again.
+The app reads a signed [Mac feed](packaging/macos/appcast.xml) over HTTPS from GitHub. It includes previews. Windows uses a separate update channel. On macOS 11, Silicon retains the manual GitHub release checker. Users upgrading from 1.1.6 or earlier must replace the app manually once to get Sparkle.
 
 | Mac version | Build | Changes |
 | --- | --- | --- |
+| 1.1.7-preview.1 | 3 | Signed Sparkle updates on macOS 12 or later and a Screen Recording repair option |
 | 1.1.6-preview.1 | 2 | JPEG and HEIC, History and Studio grids, selection and deletion, save in place, capture feedback, region styles and manual update checks |
 | 1.1.5-preview.1 | 1.1.5 | First Apple Silicon preview with capture, editing, sharing and cleanup |
 
@@ -61,7 +62,7 @@ Before publishing a Mac build, increment `build`, set `version` and `tag` in `bu
 
 ## Local build permissions
 
-Use **Settings → Check Access…** to check the running copy. If macOS lists an enabled older build, quit Silicon, remove just its stale entry from Screen & System Audio Recording, add the current app and reopen it. The optional launch argument `--request-screen-access` asks macOS for access without taking a screenshot.
+Use **Settings → Check Access…** to check the running copy. If access is missing but macOS still lists an older build, choose **Repair Access…** and confirm. This resets only Silicon’s Screen Recording entry and asks macOS for access. Approve it in System Settings and reopen Silicon if prompted. If the reset fails, remove just Silicon from the list and reopen it. Updates never reset permissions automatically. The optional launch argument `--request-screen-access` asks macOS for access without taking a screenshot.
 
 Local builds default to ad hoc signing. For repeat development builds, set `SILICON_SIGN_IDENTITY` to the same installed Apple development signing identity before running `./build-macos.sh`.
 
@@ -81,3 +82,16 @@ The script builds in a temporary directory, renders standard and Retina Finder a
 For preview releases, create a separate GitHub prerelease from the tested commit with a tag matching the packaged `SiliconReleaseTag`. Attach both files, verify their published hashes and update the versioned Mac links in README.md. Leave Windows Latest and its signed update manifest untouched. Do not mark a Mac-only release as Latest.
 
 The default build is ad hoc signed. A production release needs [Developer ID signing and notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), including the hardened runtime, a trusted timestamp and verification of the stapled ticket. The preview script does not perform these steps.
+
+## Sparkle packaging and validation
+
+The build fetches the pinned Sparkle archive from the official GitHub release and checks its SHA-256 before extraction. The updater is a separate AppKit plug-in. Studio does not link Sparkle. Only the public Ed25519 key goes in the app. The publisher keeps the private key in the login Keychain under account `com.github.gunter1235.silicon.sparkle`. No signing credentials are needed to build or run tests. Back up the signing key securely outside the repo. Without it, existing ad hoc installs would require manual migration to a new key.
+
+After `./build-macos.sh`, run `./packaging/macos/sparkle.sh test` on a Mac with OpenSSL 3 on PATH. Optionally pass an older Sparkle-enabled Silicon.app as the second argument after `test`. The fixture re-signs disposable copies with unique identifiers, generates a temporary update key and serves a signed DMG over loopback. It checks replacement on quit, saved preferences, Studio startup and rejection of altered feeds and downloads. It does not reset permissions.
+
+### Publishing a Mac update
+
+1. Increment the numeric bundle build for every release. Build and verify the DMG. Check that its release tag matches the intended GitHub prerelease.
+2. On the publishing Mac, run `./packaging/macos/sparkle.sh feed macos-v1.1.7-preview.1` with the actual tag. Sparkle generates and verifies `dist/appcast.xml` from the single DMG. Its signing tools may ask for Keychain access. Never put the private key into the repository or workflow logs.
+3. Publish the tested DMG and checksum to the matching GitHub prerelease with `--latest=false`. Verify the uploaded bytes before offering them through Sparkle.
+4. Copy `dist/appcast.xml` unchanged to `packaging/macos/appcast.xml`. Confirm the build, bundle ID and download URL. Submit the signed feed via PR. Merging makes the new version discoverable through the raw GitHub URL. Do not edit a signed XML file by hand. No separate server or GitHub token is required for clients.
