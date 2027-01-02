@@ -21,7 +21,7 @@ Requires a Mac with an M-series chip. The build targets macOS 11 or later. Intel
 3. Click the camera in the menu bar or press **⌥⌘S** (Option–Command–S). When prompted, allow Silicon in **Privacy & Security → Screen & System Audio Recording** (called **Screen Recording** on older systems). Quit and reopen Silicon if asked.
 4. Press **⌥⌘S** again and drag over a region. Silicon saves a PNG and copies it to the clipboard. Use **⌥⌘W** for a window or **⌥⌘G** for the main display.
 
-Click the camera to drag one of your three latest screenshots into an upload field. Double-click a thumbnail to add arrows, boxes or circles in the color you choose, or to blur or redact part of the image in Studio. **Save Copy** keeps the original. Open **History** to browse PNG, JPEG and HEIC images in your screenshot folder. In grid view, drag from the blank margins to select multiple images, then drag them into another app. Choose **Settings** to change shortcuts, region style, folders and cleanup.
+Click the camera to drag one of your three latest screenshots into an upload field. Double-click a thumbnail to add arrows, boxes or circles in the color you choose, to add text or numbered steps, or to blur or redact part of the image in Studio. **Save Copy** keeps the original. Open **History** to browse PNG, JPEG and HEIC images in your screenshot folder. In grid view, drag from the blank margins to select multiple images, then drag them into another app. Choose **Settings** to change shortcuts, region style, folders and cleanup.
 
 ### Mac updates
 
