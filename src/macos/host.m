@@ -34,6 +34,7 @@ static void message(NSString *text) {
 @property(weak) NSView *strip;
 @property id outside, local;
 @property NSWindow *library;
+@property(weak) NSButton *updateButton;
 @property LibraryTable *table;
 @property NSImage *icon;
 @property LibraryGrid *grid;
@@ -57,6 +58,35 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         return eventNotHandledErr;
     [(__bridge SiliconMenu *)context capture:key.id];
     return noErr;
+}
+// The dot means an update is waiting.
+static NSImage *menuIcon(BOOL dot) {
+    NSImage *icon = [NSImage
+         imageWithSize:NSMakeSize(18, 18)
+               flipped:NO
+        drawingHandler:^BOOL(NSRect bounds) {
+          [NSColor.blackColor setStroke];
+          NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1, 3, 16, 12)
+                                                                xRadius:2
+                                                                yRadius:2];
+          frame.lineWidth = 1.6;
+          [frame stroke];
+          NSBezierPath *lens = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(5.5, 5.5, 7, 7)];
+          lens.lineWidth = 1.6;
+          [lens stroke];
+          if (dot) {
+              // Clear a ring so the dot stays readable over the frame.
+              NSGraphicsContext *context = NSGraphicsContext.currentContext;
+              context.compositingOperation = NSCompositingOperationClear;
+              [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(9.5, 9.5, 8.5, 8.5)] fill];
+              context.compositingOperation = NSCompositingOperationSourceOver;
+              [NSColor.blackColor setFill];
+              [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(11, 11, 6.5, 6.5)] fill];
+          }
+          return YES;
+        }];
+    icon.template = YES;
+    return icon;
 }
 @implementation SiliconMenu
 - (void)bind {
@@ -128,34 +158,43 @@ static OSStatus keyPressed(EventHandlerCallRef next, EventRef event, void *conte
         NSBundle *bundle = [NSBundle bundleWithURL:url];
         id<SiliconUpdater> updater = [[bundle.principalClass alloc] init];
         __weak SiliconMenu *owner = self;
+        updater.changed = ^{
+          [owner showOffer];
+        };
         if ([updater startWithBusyCheck:^BOOL {
               return owner.updateBusy;
             }])
             self.updater = updater;
     }
 }
+- (void)showOffer {
+    NSString *version = self.updater.offered;
+    if (version)
+        NSLog(@"Silicon update offered: %@", version);
+    self.icon = menuIcon(version != nil);
+    self.item.button.image = self.icon;
+    NSString *label =
+        version ? [NSString stringWithFormat:@"Silicon, update %@ ready", version] : @"Silicon";
+    self.item.button.toolTip = label;
+    [self.item.button setAccessibilityLabel:label];
+    [self labelUpdate];
+}
+- (void)labelUpdate {
+    NSString *version = self.updater.offered;
+    self.updateButton.title = version ? [@"Install " stringByAppendingString:version] : @"Update";
+    self.updateButton.contentTintColor =
+        version ? NSColor.controlAccentColor : NSColor.labelColor;
+}
+- (void)installUpdate:(id)sender {
+    [self dismissPanel];
+    [self checkUpdate:nil];
+}
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     self.folder = [[self preferences] stringForKey:@"CaptureFolder"]
                       ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Pictures/Silicon"];
     self.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-    NSImage *icon = [NSImage
-         imageWithSize:NSMakeSize(18, 18)
-               flipped:NO
-        drawingHandler:^BOOL(NSRect bounds) {
-          [NSColor.blackColor setStroke];
-          NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1, 3, 16, 12)
-                                                                xRadius:2
-                                                                yRadius:2];
-          frame.lineWidth = 1.6;
-          [frame stroke];
-          NSBezierPath *lens = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(5.5, 5.5, 7, 7)];
-          lens.lineWidth = 1.6;
-          [lens stroke];
-          return YES;
-        }];
-    icon.template = YES;
-    self.icon = icon;
-    self.item.button.image = icon;
+    self.icon = menuIcon(NO);
+    self.item.button.image = self.icon;
     [self.item.button setAccessibilityLabel:@"Silicon"];
     self.item.button.toolTip = @"Silicon";
     self.item.button.target = self;
@@ -746,8 +785,10 @@ static NSArray<NSString *> *resetArguments(NSString *identifier) {
                                                                     toView:nil]];
     NSRect frame = button.window.screen.visibleFrame;
     CGFloat x = MAX(NSMinX(frame) + 5, MIN(NSMaxX(frame) - 345, NSMidX(anchor) - 170));
+    NSString *version = self.updater.offered;
+    CGFloat extra = version ? 38 : 0;
     NSPanel *panel = [[NSPanel alloc]
-        initWithContentRect:NSMakeRect(x, NSMinY(anchor) - 319, 340, 316)
+        initWithContentRect:NSMakeRect(x, NSMinY(anchor) - 319 - extra, 340, 316 + extra)
                   styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                     backing:NSBackingStoreBuffered
                       defer:NO];
@@ -766,6 +807,13 @@ static NSArray<NSString *> *resetArguments(NSString *identifier) {
     v.layer.cornerRadius = 16;
     v.layer.masksToBounds = YES;
     panel.contentView = v;
+    if (version) {
+        PanelAction *update =
+            panelAction(v, [NSString stringWithFormat:@"Install Silicon %@…", version],
+                        @"arrow.down.circle.fill", NSMakeRect(8, 311, 324, 30), self,
+                        @selector(installUpdate:));
+        update.normalTint = update.contentTintColor = NSColor.controlAccentColor;
+    }
     NSArray *symbols = @[ @"viewfinder", @"macwindow", @"display" ];
     NSArray *letters = [self.preferences arrayForKey:@"CaptureKeys"] ?: @[ @"S", @"W", @"G" ];
     for (int i = 0; i < 3; i++) {
@@ -928,8 +976,9 @@ static NSArray<NSString *> *resetArguments(NSString *identifier) {
         if (active)
             nav.contentTintColor = NSColor.controlAccentColor;
     }
-    rowButton(side, @"Update", @"arrow.triangle.2.circlepath", NSMakeRect(18, 36, 130, 34), self,
-              @selector(checkUpdate:));
+    self.updateButton = rowButton(side, @"Update", @"arrow.triangle.2.circlepath",
+                                  NSMakeRect(18, 36, 130, 34), self, @selector(checkUpdate:));
+    [self labelUpdate];
     NSString *tag = [NSBundle.mainBundle objectForInfoDictionaryKey:@"SiliconReleaseTag"];
     NSString *version = macVersion(tag) ? [tag substringFromIndex:7] : @"Development";
     caption(side, version, NSMakeRect(20, 15, 136, 18), 11, NO).textColor = NSColor.secondaryLabelColor;

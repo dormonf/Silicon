@@ -4,6 +4,9 @@
 @protocol SiliconUpdater <NSObject>
 - (BOOL)startWithBusyCheck:(BOOL (^)(void))busy;
 @property(readonly) BOOL installPending;
+// The version waiting for the user, or nil. `changed` runs on the main thread.
+@property(readonly) NSString *offered;
+@property(copy) void (^changed)(void);
 - (void)checkNow;
 - (NSString *)mode;
 - (void)configure;

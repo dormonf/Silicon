@@ -35,7 +35,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>SUFeedURL</key><string>https://raw.githubusercontent.com/dormonf/Silicon/main/packaging/macos/appcast.xml</string>
 <key>SUPublicEDKey</key><string>Dn24U9wDbxkg80uFE63/5J42p03qNKKp6GY/e47daoQ=</string>
 <key>SUAutomaticallyUpdate</key><false/>
-<key>SUScheduledCheckInterval</key><integer>86400</integer>
+<key>SUScheduledCheckInterval</key><integer>3600</integer>
 <key>SUVerifyUpdateBeforeExtraction</key><true/>
 <key>SURequireSignedFeed</key><true/>
 <key>SURequireFeedBundleIdentifier</key><true/>
