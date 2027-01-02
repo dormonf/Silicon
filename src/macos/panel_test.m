@@ -131,6 +131,18 @@ int main(void) {
         app.actions = @[ @"Capture Region", @"Capture Window", @"Capture Main Display" ];
         NSAlert *guide = [app guide];
         assert(guide.buttons.count == 2 && guide.accessoryView.subviews.count == 14);
+        // An update without access offers the reset. A build that had access does not.
+        [app.preferences removeObjectForKey:@"AccessBuild"];
+        assert(app.updatedSinceAccess);
+        NSAlert *renew = [app repairAlert];
+        assert([renew.messageText containsString:@"updated"] && renew.buttons.count == 2);
+        assert([renew.buttons[0].title isEqual:@"Cancel"]);
+        [app rememberBuild];
+        assert(!app.updatedSinceAccess);
+        assert([[app repairAlert].messageText hasPrefix:@"Reset"]);
+        [app.preferences setObject:@"older" forKey:@"AccessBuild"];
+        assert(app.updatedSinceAccess);
+        [app.preferences removeObjectForKey:@"AccessBuild"];
         [app togglePanel:nil];
         waitFor(^BOOL {
           return app.strip.subviews.count == 3;

@@ -1,9 +1,11 @@
 #!/bin/bash
-# Build a local, ad hoc signed Apple Silicon preview. Publishing is a separate step.
+# Build an Apple Silicon preview with the release certificate. Publishing is a separate step.
+# Set SILICON_SIGN_IDENTITY=- for a local ad hoc image. Never publish one: it loses permissions.
 set -euo pipefail
 cd "$(dirname "$0")"
 command -v dmgbuild >/dev/null || { echo "Install dmgbuild as described in MACOS.md" >&2; exit 1; }
 [[ "$(uname -m)" == arm64 ]] || { echo "Use an Apple Silicon Mac" >&2; exit 1; }
+export SILICON_SIGN_IDENTITY="${SILICON_SIGN_IDENTITY:-$(./packaging/macos/signing.sh identity)}"
 work=$(mktemp -d "${TMPDIR:-/tmp}/silicon-dmg.XXXXXXXX")
 mount="$work/mounted"
 cleanup() {
@@ -38,6 +40,11 @@ test -s "$mount/.DS_Store"
 test -s "$mount/.background.tiff"
 ditto "$mount/Silicon.app" "$work/Silicon.app"
 codesign --verify --deep --strict "$work/Silicon.app"
+if [[ "$SILICON_SIGN_IDENTITY" == - ]]; then
+    echo "WARNING: ad hoc signed. Do not publish this image." >&2
+else
+    ./packaging/macos/signing.sh verify "$work/Silicon.app"
+fi
 "$work/Silicon.app/Contents/MacOS/SiliconStudio" --self-test
 hdiutil detach "$mount"
 mkdir -p dist

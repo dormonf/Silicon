@@ -23,7 +23,13 @@ if [[ "$1" = feed ]]; then
     # Use an isolated folder so generate_appcast cannot prune older release files.
     tag="$2"
     [[ "$tag" =~ ^macos-v[0-9]+[.][0-9]+[.][0-9]+(-preview[.][1-9][0-9]*)?$ ]]
-    mkdir "$sdk/feed"
+    mkdir "$sdk/feed" "$sdk/image"
+    # Refuse to offer a build that would lose Screen Recording access.
+    hdiutil attach -quiet -readonly -nobrowse -mountpoint "$sdk/image" dist/Silicon-macOS-arm64.dmg
+    signed=0
+    ./packaging/macos/signing.sh verify "$sdk/image/Silicon.app" || signed=$?
+    hdiutil detach -quiet "$sdk/image"
+    [[ $signed == 0 ]]
     cp dist/Silicon-macOS-arm64.dmg "$sdk/feed/"
     prefix="https://github.com/dormonf/Silicon/releases/download/$tag/"
     "$sdk/bin/generate_appcast" --account com.github.gunter1235.silicon.sparkle \
