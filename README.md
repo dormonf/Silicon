@@ -5,11 +5,11 @@ Capture a region, window or display, annotate it in Studio, then paste the image
 | Platform | Download | Guide |
 | --- | --- | --- |
 | Windows x64 | [Installer (.msi)](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.msi) · [Portable ZIP](https://github.com/dormonf/Silicon/releases/latest/download/Silicon-Windows-x64.zip) | [Windows setup](#windows) |
-| macOS · Apple Silicon | [Download disk image (.dmg)](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.11-preview.1/Silicon-macOS-arm64.dmg) | [Mac preview setup](#macos) |
+| macOS · Apple Silicon | [Download disk image (.dmg)](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.12-preview.1/Silicon-macOS-arm64.dmg) | [Mac preview setup](#macos) |
 
 ## macOS
 
-**Apple Silicon preview 1.1.11** · [Release notes and SHA-256 checksum](https://github.com/dormonf/Silicon/releases/tag/macos-v1.1.11-preview.1)
+**Apple Silicon preview 1.1.12** · [Release notes and SHA-256 checksum](https://github.com/dormonf/Silicon/releases/tag/macos-v1.1.12-preview.1)
 
 Requires a Mac with an M-series chip. The build targets macOS 11 or later. Intel Macs are unsupported.
 
@@ -25,7 +25,7 @@ Click the camera to drag one of your three latest screenshots into an upload fie
 
 ### Mac updates
 
-**Upgrading from 1.1.6 or earlier?** [Download 1.1.11](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.11-preview.1/Silicon-macOS-arm64.dmg) and install it manually once. Save edits, quit Studio and Silicon, then drag Silicon into Applications and choose **Replace**.
+**Upgrading from 1.1.6 or earlier?** [Download 1.1.12](https://github.com/dormonf/Silicon/releases/download/macos-v1.1.12-preview.1/Silicon-macOS-arm64.dmg) and install it manually once. Save edits, quit Studio and Silicon, then drag Silicon into Applications and choose **Replace**.
 
 On macOS 12 or later, open **Settings → Mac updates → Updates…** to choose manual checks, daily notifications, or automatic downloads that install when you quit Silicon. Sparkle verifies the signed feed and download. Click **Update** in the History or Settings sidebar to check now. On macOS 11, use **Update** to find the latest Mac download and install it manually.
 
