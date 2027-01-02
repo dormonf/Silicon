@@ -56,6 +56,7 @@ The app reads a signed [Mac feed](packaging/macos/appcast.xml) over HTTPS from G
 
 | Mac version | Build | Changes |
 | --- | --- | --- |
+| 1.1.12-preview.1 | 8 | Text and numbered steps in Studio |
 | 1.1.11-preview.1 | 7 | Hourly update checks, and a menu bar dot and Install button when one is waiting |
 | 1.1.10-preview.1 | 6 | Shape colors, Blur and Redact in Studio |
 | 1.1.9-preview.1 | 5 | About half the memory kept after browsing folders of thousands of images, and faster listing |
