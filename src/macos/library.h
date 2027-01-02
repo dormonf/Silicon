@@ -1,5 +1,8 @@
 #import <Cocoa/Cocoa.h>
 #import <ImageIO/ImageIO.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 // ImageIO's PNG thumbnails leave several megabytes of scattered buffers behind. Drawing the
 // picture once at a small size does not. Rotated, damaged or very large files return NULL.
 static CGImageRef smallPNG(CGImageSourceRef src, CGFloat side) {
@@ -105,34 +108,75 @@ static inline void showThumbnail(ThumbnailView *view, NSURL *url) {
       });
     }];
 }
-static BOOL supportedImage(NSURL *url) {
-    return [@[ @"png", @"jpg", @"jpeg", @"heic" ] containsObject:url.pathExtension.lowercaseString];
+typedef struct {
+    struct timespec changed;
+    char *name;
+} LibraryEntry;
+// Newest first, then by name.
+static int compareEntries(const void *left, const void *right) {
+    const LibraryEntry *a = left, *b = right;
+    if (a->changed.tv_sec != b->changed.tv_sec)
+        return a->changed.tv_sec < b->changed.tv_sec ? 1 : -1;
+    if (a->changed.tv_nsec != b->changed.tv_nsec)
+        return a->changed.tv_nsec < b->changed.tv_nsec ? 1 : -1;
+    return strcmp(a->name, b->name);
 }
+// Visible, regular images directly inside the folder. Foundation's listing creates several objects
+// per file, which left tens of megabytes of scattered free memory behind in folders of thousands.
 static NSArray<NSURL *> *libraryFiles(NSURL *folder, NSError **error) {
-    NSArray *contents = [NSFileManager.defaultManager
-          contentsOfDirectoryAtURL:folder
-        includingPropertiesForKeys:@[
-            NSURLContentModificationDateKey, NSURLIsRegularFileKey, NSURLIsSymbolicLinkKey
-        ]
-                           options:NSDirectoryEnumerationSkipsHiddenFiles
-                             error:error];
-    NSMutableArray *files = [NSMutableArray array];
-    for (NSURL *url in contents) {
-        if (!supportedImage(url))
-            continue;
-        NSNumber *file = nil, *link = nil;
-        [url getResourceValue:&file forKey:NSURLIsRegularFileKey error:nil];
-        [url getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:nil];
-        if (file.boolValue && !link.boolValue)
-            [files addObject:url];
+    DIR *dir = opendir(folder.fileSystemRepresentation);
+    if (!dir) {
+        if (error)
+            *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+        return nil;
     }
-    return [files sortedArrayUsingComparator:^NSComparisonResult(NSURL *a, NSURL *b) {
-      NSDate *x = nil, *y = nil;
-      [a getResourceValue:&x forKey:NSURLContentModificationDateKey error:nil];
-      [b getResourceValue:&y forKey:NSURLContentModificationDateKey error:nil];
-      NSComparisonResult order = [(y ?: NSDate.distantPast) compare:(x ?: NSDate.distantPast)];
-      return order == NSOrderedSame ? [a.lastPathComponent compare:b.lastPathComponent] : order;
-    }];
+    LibraryEntry *entries = NULL;
+    size_t count = 0, room = 0;
+    struct dirent *item;
+    while ((errno = 0, item = readdir(dir))) {
+        const char *dot = strrchr(item->d_name, '.');
+        struct stat info;
+        if (item->d_name[0] == '.' || !dot ||
+            (strcasecmp(dot, ".png") && strcasecmp(dot, ".jpg") && strcasecmp(dot, ".jpeg") &&
+             strcasecmp(dot, ".heic")) ||
+            fstatat(dirfd(dir), item->d_name, &info, AT_SYMLINK_NOFOLLOW) ||
+            !S_ISREG(info.st_mode) || (info.st_flags & UF_HIDDEN))
+            continue;
+        if (count == room) {
+            room = room ? room * 2 : 256;
+            entries = reallocf(entries, room * sizeof *entries);
+            if (!entries)
+                abort();
+        }
+        entries[count++] = (LibraryEntry){info.st_mtimespec, strdup(item->d_name)};
+    }
+    int failure = errno;
+    closedir(dir);
+    if (failure) {
+        // Part of a folder is worse than none: the rest would look deleted.
+        while (count)
+            free(entries[--count].name);
+        free(entries);
+        if (error)
+            *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:failure userInfo:nil];
+        return nil;
+    }
+    if (count)
+        qsort(entries, count, sizeof *entries, compareEntries);
+    NSMutableArray *files = [NSMutableArray arrayWithCapacity:count];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *root = folder.path;
+    for (size_t i = 0; i < count; i++) {
+        @autoreleasepool {
+            NSString *name = [fm stringWithFileSystemRepresentation:entries[i].name
+                                                             length:strlen(entries[i].name)];
+            [files addObject:[NSURL fileURLWithPath:[root stringByAppendingPathComponent:name]
+                                        isDirectory:NO]];
+        }
+        free(entries[i].name);
+    }
+    free(entries);
+    return files;
 }
 // Time-day-month-year. macOS reserves the colon, so the time uses dots.
 static inline NSURL *freshFile(NSURL *folder, NSDate *date) {
